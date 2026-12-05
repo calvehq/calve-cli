@@ -686,12 +686,12 @@ fn check() -> Result<(), Box<dyn std::error::Error>> {
         .parent()
         .ok_or("xtask has no workspace parent")?
         .to_path_buf();
-    let manifest: toml::Value = fs::read_to_string(root.join("Cargo.toml"))?.parse()?;
+    let manifest: toml::Value = toml::from_str(&fs::read_to_string(root.join("Cargo.toml"))?)?;
     let dependencies = manifest["workspace"]["dependencies"]
         .as_table()
         .ok_or("workspace has no dependencies table")?;
     openaevc_rules::check_workspace_deps(dependencies, OPENAEVC_TAG)?;
-    let lock: toml::Value = fs::read_to_string(root.join("Cargo.lock"))?.parse()?;
+    let lock: toml::Value = toml::from_str(&fs::read_to_string(root.join("Cargo.lock"))?)?;
     openaevc_rules::check_lock(&lock, OPENAEVC_TAG, OPENAEVC_REVISION)?;
     for member in ["apps/calve", "xtask"]
         .into_iter()
@@ -703,7 +703,7 @@ fn check() -> Result<(), Box<dyn std::error::Error>> {
         )
     {
         let package: toml::Value =
-            fs::read_to_string(root.join(&member).join("Cargo.toml"))?.parse()?;
+            toml::from_str(&fs::read_to_string(root.join(&member).join("Cargo.toml"))?)?;
         let name = package["package"]["name"]
             .as_str()
             .ok_or("package without name")?;
@@ -958,7 +958,7 @@ fn check_isolation() -> Result<(), Box<dyn std::error::Error>> {
     let mut members: Vec<(String, PathBuf)> = vec![];
     for dir in fs::read_dir(root.join("crates"))? {
         let dir = dir?.path();
-        let package: toml::Value = fs::read_to_string(dir.join("Cargo.toml"))?.parse()?;
+        let package: toml::Value = toml::from_str(&fs::read_to_string(dir.join("Cargo.toml"))?)?;
         let name = package["package"]["name"]
             .as_str()
             .ok_or("package without name")?
@@ -988,7 +988,7 @@ fn check_isolation() -> Result<(), Box<dyn std::error::Error>> {
         run(std::process::Command::new("cargo")
             .args(["check", "--quiet", "--offline", "--manifest-path"])
             .arg(&manifest))?;
-        let lock: toml::Value = fs::read_to_string(ws.join("Cargo.lock"))?.parse()?;
+        let lock: toml::Value = toml::from_str(&fs::read_to_string(ws.join("Cargo.lock"))?)?;
         let source = lock["package"]
             .as_array()
             .and_then(|p| p.iter().find(|p| p["name"].as_str() == Some("openaevc")))
@@ -1081,7 +1081,7 @@ mod tests {
     }
 
     fn member(deps: &str) -> toml::Value {
-        format!("[dependencies]\n{deps}").parse().unwrap()
+        toml::from_str(&format!("[dependencies]\n{deps}")).unwrap()
     }
 
     /// §49 rules 2, 3 and 9: the console reaches no product store, SQL or foreign terminal.
