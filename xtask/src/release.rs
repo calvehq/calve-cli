@@ -199,7 +199,7 @@ pub fn shipped_packages(
     if !out.status.success() {
         return Err(format!("cargo tree: {}", String::from_utf8_lossy(&out.stderr)).into());
     }
-    let lock: toml::Value = fs::read_to_string(workspace.join("Cargo.lock"))?.parse()?;
+    let lock: toml::Value = toml::from_str(&fs::read_to_string(workspace.join("Cargo.lock"))?)?;
     let locked: BTreeMap<(String, String), (String, Option<String>)> = lock["package"]
         .as_array()
         .into_iter()
