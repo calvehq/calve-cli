@@ -1,4 +1,4 @@
- Calve  project: openaevc  workspace: main  Evidence   ● healthy                                                                    v0.1.0  ^P Commands  ? Help
+ Calve  project: openaevc  workspace: main  Evidence   ● healthy                                                                    v0.1.1  ^P Commands  ? Help
 ┌ Navigation ────────┐┌ Evidence ─────────────────────────────────────────────────────────────────────────────────┐┌ Inspector ────────────────────────────────┐
 │ PROJECT            ││ID               Type             Producer       Attached to          Status      Created  ││Evidence evd_agqykfit4b7ohcwcdd3j4phcju    │
 │  Overview        5 ││evd_…d3j4phcju   Rejection/v1     pri_…lnzq6eeeu Fix daemon race con… ✓ VALID     1m       ││                                           │

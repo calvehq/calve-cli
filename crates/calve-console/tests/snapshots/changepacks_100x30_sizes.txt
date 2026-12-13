@@ -1,4 +1,4 @@
- Calve  project: openaevc  workspace: main  ChangePacks   ● healthy     v0.1.0  ^P Commands  ? Help
+ Calve  project: openaevc  workspace: main  ChangePacks   ● healthy     v0.1.1  ^P Commands  ? Help
 ┌ ChangePacks ───────────────────────────────────────────────┐┌ Inspector ─────────────────────────┐
 │ All 6  Open 2  Sealed 2  Qualified 0  Promoted 1  Quarantin││ Summary  Relations  Eligibility    │
 │                                                            ││Raw  [ ]                            │

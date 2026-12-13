@@ -1,4 +1,4 @@
- Calve  project: openaevc  workspace: main  Events   ● healthy                                                                      v0.1.0  ^P Commands  ? Help
+ Calve  project: openaevc  workspace: main  Events   ● healthy                                                                      v0.1.1  ^P Commands  ? Help
 ┌ Navigation ────────┐┌ Events ───────────────────────────────────────────────────────────────────────────────────┐┌ Inspector ────────────────────────────────┐
 │ PROJECT            ││Time      Actor          Event                                            Object          █││execution.finished                         │
 │  Overview        5 ││00:35:20Z pri_…lnzq6eeeu execution.finished                               exe_…2sfes5ou4  █││calve:38                                   │

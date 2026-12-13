@@ -1,4 +1,4 @@
- Calve  project: openaevc  workspace: main  Overview   ● healthy                            v0.1.0  ^P Commands  ? Help
+ Calve  project: openaevc  workspace: main  Overview   ● healthy                            v0.1.1  ^P Commands  ? Help
 ┌ Navigation ────────┐┌ Overview ────────────────────────────────────────────────────────┐┌ Inspector ─────────────────┐
 │ PROJECT            ││Needs attention ──────────────────────────────────────────────────││openaevc                    │
 │› Overview        5 ││    Subject                                                       ││prj_01a18514-fa0c-7738-8217-│
