@@ -214,10 +214,18 @@ impl Extension for Toy {
                     ("org.example.toy.changed_bytes".to_owned(), bytes as i64),
                 ]
                 .into();
+                // Synthetic output for the product's evaluator fact-admission regression.
+                let mut facts = Facts::new();
+                if files
+                    .iter()
+                    .any(|e| e.target.locator == "eval-fact-reserved.toy")
+                {
+                    facts.insert("evaluation.fixture.verdict".into(), FactValue::Bool(true));
+                }
                 enc(serde_json::to_value(EvaluateOutput {
                     verdict,
                     metrics,
-                    facts: Default::default(),
+                    facts,
                 }))
             }
             Operation::ValidateEffect { effect, .. } => {

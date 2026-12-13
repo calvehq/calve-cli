@@ -102,6 +102,87 @@ fn snapshot_verification_preserves_runtime_fact_admission() {
     assert!(promoted["promoted_digest"].is_string());
 }
 
+/// The evaluator ingestion path keeps the runtime's fact admission on both routes: a refused
+/// result is an error, never an evaluation, and leaves the pack and its events unchanged.
+#[test]
+fn evaluation_preserves_runtime_fact_admission_on_both_routes() {
+    let mut env = Env::new(env!("CARGO_BIN_EXE_clv"));
+    let root = env.path().join("project");
+    let p = root.to_str().unwrap();
+    env.ok(&["init", p]);
+    env.enable_toy(&root);
+    fs::write(root.join("eval-fact-reserved.toy"), b"synthetic fixture").unwrap();
+    let ok = |args: &[&str]| {
+        let result = env.run(&[&["--direct", "--project", p][..], args].concat());
+        assert!(result.success, "{}", result.stderr);
+        result.value
+    };
+    let pack = ok(&["pack", "create", "Evaluator facts"])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ok(&["pack", "capture-tree", &pack, ".", "--generation", "1"]);
+    let generation = ok(&["pack", "show", &pack])["generation"].to_string();
+    ok(&["pack", "seal", &pack, "--generation", &generation]);
+    let state = || {
+        (
+            ok(&["pack", "show", &pack]),
+            ok(&[
+                "activity",
+                "--pack",
+                &pack,
+                "--source",
+                "openaevc",
+                "--type",
+                "evaluation.completed",
+            ]),
+        )
+    };
+    let before = state();
+    let evaluate = |route: &[&str], backend: &str| {
+        let args = [
+            route,
+            &["--verbose", "--project", p, "pack", "evaluate", &pack],
+            &["--generation", &generation],
+        ]
+        .concat();
+        let result = env.run(&args);
+        assert!(
+            !result.success && result.value.is_null(),
+            "{}",
+            result.stderr
+        );
+        assert!(
+            result
+                .stderr
+                .contains(&format!("calve: backend={backend} ")),
+            "{}",
+            result.stderr
+        );
+        let json = &result.stderr[result.stderr.find('{').unwrap()..];
+        let error: serde_json::Value = serde_json::from_str(json).unwrap();
+        let upstream = &error["error"]["detail"]["openaevc"];
+        assert_eq!(upstream["code"], "EXTENSION_FAILED", "{error}");
+        assert_eq!(
+            upstream["extension_error"]["extension_id"],
+            "org.example.toy"
+        );
+        assert!(
+            upstream["message"]
+                .as_str()
+                .unwrap()
+                .contains("runtime-reserved"),
+            "{error}"
+        );
+    };
+    evaluate(&["--direct"], "embedded");
+    assert_eq!(state(), before);
+    env.ok(&["daemon", "start"]);
+    evaluate(&[], "daemon");
+    env.ok(&["daemon", "stop"]);
+    assert_eq!(state(), before);
+}
+
 #[test]
 fn promotion_preflight_expected_candidate_retry_and_result() {
     let mut env = Env::new(env!("CARGO_BIN_EXE_clv"));
