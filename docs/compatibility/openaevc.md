@@ -15,7 +15,13 @@ Both packages are declared with `default-features = false`. Only `calve-app` ena
 
 `clv version` shows the build pin (`openaevc_tag`, `openaevc_revision`, `openaevc_crate_version`, protocol). `clv doctor` shows the pin and the protocol and extension-contract versions negotiated with the running OpenAEVC runtime; Calve stops before Project mutations if either range has no overlap. Calve uses the SDK's signed request envelopes and the runtime admission path and never reads or writes OpenAEVC tables.
 
-Qualification and promotion check the ownership and size of current extension facts, including historical results for the sealed candidate. A stored qualification is a record of the earlier decision. Promotion preflight shows recorded checks and does not run a fresh qualification. If the policy and installed extensions admit new evidence, run verification or evaluation again, then qualify the sealed generation before promoting. An immutable mandatory Namespace policy that requires an obsolete fact may prevent qualification in that Namespace because the supported OpenAEVC API cannot remove that policy.
+Qualification and promotion check the ownership and size of current extension facts, including historical results for the sealed candidate. A stored qualification is a record of the earlier decision. Promotion preflight shows recorded checks and does not run a fresh qualification. When OpenAEVC refuses a historical result with `EVIDENCE_INVALID`, recovery depends on the policy that needs it:
+
+| Case | Recovery |
+|---|---|
+| The pack's own policy can be met by a new result | Run `clv pack verify` or `clv pack evaluate` again with an extension version that produces admissible facts, then `clv pack qualify` the sealed generation before promoting. The refused result stays in history. |
+| The pack's own policy can no longer be met, for example because its verifier never produces an admissible result | Create a new pack with `clv pack create` and the requirements you now need, then capture and seal the change again. `clv supersede` keeps the original pack's policies, so it does not help here. |
+| A mandatory Namespace policy, registered directly through OpenAEVC rather than by Calve, requires an inadmissible fact | Qualification in that Namespace stays blocked. OpenAEVC v0.1.2 has no supported way to remove or replace a mandatory Namespace policy, and every new pack in the Namespace is bound by it, so a new pack does not help. Calve registers only per-pack policies and never creates this state. |
 
 Calve 0.1.0 used OpenAEVC v0.1.0 and bundled SQLite older than 3.54. Check [RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html) before opening databases from a less trusted source. The Calve 0.1.1 locked graph uses `rusqlite 0.43.0` with bundled SQLite 3.54.1.
 
