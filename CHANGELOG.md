@@ -2,6 +2,18 @@
 
 All notable changes to Calve are documented here.
 
+## Unreleased
+
+### Security
+
+- Pin the OpenAEVC v0.1.2 runtime and SDK. Qualification and promotion enforce the runtime's fact ownership and size rules for stored and new results. The protocol, extension contract and data root schema retain their existing versions.
+- Align the bundled SQLite and Ed25519 dependencies with the pinned runtime to address [RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html) and [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html).
+
+### Fixed
+
+- Check a staged product backup against the destination Project's identity and journal before replacing the live database.
+- Include the runtime's evidence refusal in failed promotion diagnostics. The console describes promotion preflight as recorded checks.
+
 ## 0.1.0 (2026-11-18)
 
 ### Added

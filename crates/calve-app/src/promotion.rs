@@ -6,7 +6,7 @@
 //! is already promoted returns the existing promotion instead of attempting a second one. The
 //! result names the promoted pack, the PromotionRecord, the receipt and Baseline follow-ups; a
 //! refusal keeps OpenAEVC's structured error and the preflight in `detail`.
-use openaevc::protocol::{ChangePack, Command, Digest, PackState, Query};
+use openaevc::protocol::{ChangePack, Command, Digest, ErrorCode, PackState, Query};
 use openaevc_sdk::OpenAevcClient;
 use serde_json::{Value, json};
 
@@ -239,7 +239,7 @@ impl Project {
         {
             Ok(r) => r,
             Err(e) => {
-                let preflight = self
+                let mut preflight = self
                     .promote_preflight(id, generation)
                     .await
                     .unwrap_or(Value::Null);
@@ -251,6 +251,13 @@ impl Project {
                 } else {
                     calve_api::errors::openaevc_code(e.code.as_str())
                 };
+                if e.code == ErrorCode::EvidenceInvalid
+                    && let Some(blockers) =
+                        preflight.get_mut("blockers").and_then(Value::as_array_mut)
+                {
+                    blockers.push(json!({"code": code, "message": e.message}));
+                    preflight["ready"] = json!(false);
+                }
                 return Err(Error::Detailed {
                     code,
                     message: format!("promotion refused by OpenAEVC: {}", e.message),

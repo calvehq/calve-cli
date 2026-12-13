@@ -7,6 +7,102 @@ use std::process::Command;
 use calve_testkit::Env;
 
 #[test]
+fn snapshot_verification_preserves_runtime_fact_admission() {
+    let mut env = Env::new(env!("CARGO_BIN_EXE_clv"));
+    let root = env.path().join("project");
+    let p = root.to_str().unwrap();
+    env.ok(&["init", p]);
+    env.enable_toy(&root);
+    let denied = [
+        ("fact-reserved.toy", "runtime-reserved"),
+        ("fact-lookalike.toy", "outside the extension's namespace"),
+        ("fact-duplicate.toy", "produced twice"),
+        ("fact-over-limit.toy", "too many facts"),
+    ];
+    let contents = b"synthetic fixture";
+    for path in ["fact-owned.toy", "fact-limit.toy"]
+        .into_iter()
+        .chain(denied.iter().map(|(path, _)| *path))
+    {
+        fs::write(root.join(path), contents).unwrap();
+    }
+    let digest = openaevc::crypto::sha256(contents).to_string();
+    let run = |args: &[&str]| env.run(&[&["--direct", "--project", p][..], args].concat());
+    let ok = |args: &[&str]| {
+        let result = run(args);
+        assert!(result.success, "{}", result.stderr);
+        result.value
+    };
+    let created = ok(&[
+        "pack",
+        "create",
+        "Verifier facts",
+        "--require-snapshot-verification",
+    ]);
+    let pack = created["id"].as_str().unwrap();
+    ok(&["pack", "capture-tree", pack, ".", "--generation", "1"]);
+    let generation = ok(&["pack", "show", pack])["generation"].to_string();
+    ok(&["pack", "seal", pack, "--generation", &generation]);
+    let before = ok(&["pack", "show", pack]);
+    let events = || {
+        ok(&[
+            "activity",
+            "--pack",
+            pack,
+            "--source",
+            "openaevc",
+            "--type",
+            "verification.completed",
+        ])
+    };
+    let before_events = events();
+    let verify = |path: &'static str| {
+        [
+            "pack",
+            "verify",
+            pack,
+            "--generation",
+            &generation,
+            "--path",
+            path,
+            "--digest",
+            &digest,
+        ]
+    };
+    for (path, reason) in denied {
+        let result = run(&verify(path));
+        assert!(
+            !result.success && result.value.is_null(),
+            "{}",
+            result.stderr
+        );
+        let error: serde_json::Value = serde_json::from_str(&result.stderr).unwrap();
+        let upstream = &error["error"]["detail"]["openaevc"];
+        assert_eq!(upstream["code"], "EXTENSION_FAILED");
+        assert_eq!(
+            upstream["extension_error"]["extension_id"],
+            "org.example.toy"
+        );
+        assert!(
+            upstream["message"].as_str().unwrap().contains(reason),
+            "{error}"
+        );
+    }
+    assert_eq!(ok(&["pack", "show", pack]), before);
+    assert_eq!(events(), before_events);
+    ok(&["pack", "qualify", pack, "--generation", &generation]);
+    assert_eq!(ok(&["pack", "show", pack])["state"], "SEALED");
+
+    let owned = ok(&verify("fact-owned.toy"));
+    assert_eq!(owned["facts"]["org.example.toy.fixture"], true);
+    let at_limit = ok(&verify("fact-limit.toy"));
+    assert_eq!(at_limit["facts"].as_object().unwrap().len(), 1024);
+    ok(&["pack", "qualify", pack, "--generation", &generation]);
+    let promoted = ok(&["pack", "promote", pack, "--generation", &generation]);
+    assert!(promoted["promoted_digest"].is_string());
+}
+
+#[test]
 fn promotion_preflight_expected_candidate_retry_and_result() {
     let mut env = Env::new(env!("CARGO_BIN_EXE_clv"));
     let root = env.path().join("project");

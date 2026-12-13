@@ -712,27 +712,8 @@ pub(crate) fn init_db(path: &Path, mode: DbOpen) -> Result<Connection> {
         }
         _ => {}
     }
-    // The first Calve slice recorded schema_migrations but not SQLite user_version.
     let from = if version == 0 {
-        let legacy: Option<u32> = db
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
-                row.get(0)
-            })
-            .optional()
-            .map_err(|_| {
-                coded(
-                    "CORRUPT_PRODUCT_STATE",
-                    "unrecognized project database schema",
-                )
-            })?
-            .flatten();
-        if legacy != Some(1) {
-            return Err(coded(
-                "CORRUPT_PRODUCT_STATE",
-                "unrecognized project database schema",
-            ));
-        }
-        1
+        verify_product_schema(&db, version)?
     } else {
         version
     };
@@ -749,6 +730,24 @@ pub(crate) fn init_db(path: &Path, mode: DbOpen) -> Result<Connection> {
         serde_json::json!({"database": "project", "path": path, "from": version, "to": PRODUCT_SCHEMA}),
     );
     Ok(db)
+}
+
+fn verify_product_schema(db: &Connection, version: u32) -> Result<u32> {
+    let recorded: Option<u32> = db
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+            row.get(0)
+        })
+        .ok()
+        .flatten();
+    // The first Calve slice recorded schema_migrations but not SQLite user_version.
+    let expected = if version == 0 { 1 } else { version };
+    if recorded == Some(expected) {
+        return Ok(expected);
+    }
+    Err(coded(
+        "CORRUPT_PRODUCT_STATE",
+        "unrecognized project database schema",
+    ))
 }
 
 fn migrate_task_dependencies(db: &mut Connection) -> Result<()> {

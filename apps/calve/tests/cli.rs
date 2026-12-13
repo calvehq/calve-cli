@@ -481,14 +481,18 @@ fn cli_workflow() {
     let shown = calve_app::paths::readable(canonical.to_str().unwrap()).into_owned();
     assert_eq!(init["root"], shown);
     let version = calve(&["version"]);
-    assert_eq!(version["openaevc_tag"], "v0.1.0");
+    assert_eq!(version["calve"], "0.1.1");
+    assert_eq!(version["openaevc_tag"], "v0.1.2");
+    assert_eq!(version["openaevc_crate_version"], "0.1.2");
     assert_eq!(
         version["openaevc_revision"],
-        "5720d3ec15bee6c49630b2cec5a21afd357dedf8"
+        "a71d35d3ae39786ae99f57d7c51fcb0fade27acc"
     );
     let doctor = calve(&["--project", root, "doctor"]);
-    assert!(doctor["compatibility"]["protocol"].is_string());
-    assert_eq!(doctor["compatibility"]["openaevc_tag"], "v0.1.0");
+    assert_eq!(doctor["compatibility"]["protocol"], "0.1.0");
+    assert_eq!(doctor["compatibility"]["extension_contract"], "0.1.0");
+    assert_eq!(doctor["compatibility"]["runtime_version"], "0.1.2");
+    assert_eq!(doctor["compatibility"]["openaevc_tag"], "v0.1.2");
     let intent = calve(&["--project", root, "intent", "create", "Ship a change"]);
     let intent_id = intent["id"].as_str().unwrap();
     let prerequisite = calve(&["--project", root, "task", "create", intent_id, "Prepare"]);

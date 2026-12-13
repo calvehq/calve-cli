@@ -234,8 +234,47 @@ pub async fn rebuild_product(root: &Path) -> Result<Value> {
         "lost": ["intents", "tasks", "review records", "inbox state", "aliases"]}))
 }
 
-/// Restores the product database from a backup, then reconciles it against OpenAEVC: the gate,
-/// identity and continuity (an unrelated backup is refused), then indexes rebuilt from OpenAEVC.
+/// Checks the staged backup against the destination Project before replacing its database.
+pub(crate) fn verify_backup(staged: &Path, destination: &Path) -> Result<()> {
+    let db = read_only(staged)?;
+    let schema: u32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if schema > crate::PRODUCT_SCHEMA {
+        return Err(crate::coded(
+            "MIGRATION_REQUIRED",
+            format!(
+                "backup schema version {schema} is newer than this Calve supports ({}); upgrade Calve",
+                crate::PRODUCT_SCHEMA
+            ),
+        ));
+    }
+    let schema = crate::verify_product_schema(&db, schema)?;
+    // Schema 14 introduced the binding. Earlier backups still use the existing migration.
+    if schema >= 14 {
+        let state = destination
+            .parent()
+            .ok_or_else(|| crate::invalid("the product database has no state directory"))?;
+        let identity: ProjectIdentity =
+            toml::from_str(&fs::read_to_string(state.join("project.toml"))?)?;
+        let key = crate::project_runtime_key(state)?;
+        let store = openaevc::store::SqliteStore::open(
+            &state.join("openaevc"),
+            openaevc::store::SqliteOptions::default(),
+        )?;
+        crate::continuity::verify(
+            &db,
+            &identity,
+            &crate::continuity::StoreEvents {
+                store: &store,
+                namespace: identity.namespace_id,
+            },
+            &key,
+            false,
+        )?;
+    }
+    Ok(())
+}
+
+/// Restores a validated product backup and rebuilds its indexes from OpenAEVC.
 pub async fn restore_and_reconcile(root: &Path, backup: &str) -> Result<Value> {
     let db_path = root.join(".calve/product.sqlite3");
     let restored = crate::backup::restore(&db_path, backup)?;

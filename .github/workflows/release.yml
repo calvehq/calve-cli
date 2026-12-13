@@ -27,7 +27,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # OpenAEVC v0.1.0 comes from its public tag over HTTPS; no deploy key (ADR 0003).
+      # OpenAEVC is fetched from its pinned public tag over HTTPS (ADR 0003).
       - name: Toolchain
         shell: bash
         run: |

@@ -1,23 +1,25 @@
 # OpenAEVC compatibility
 
-Calve 0.1.0 is built against the **OpenAEVC `v0.1.0` release** (ADR 0003):
+Calve 0.1.1 builds against the **OpenAEVC `v0.1.2` release**. ADR 0003 describes the existing source-pin policy.
 
 | | |
 |---|---|
 | Source | `https://github.com/calvehq/openaevc.git` (public HTTPS; no SSH key needed) |
-| Tag | `v0.1.0` (tag object `d4bee88b`) |
-| Commit | `5720d3ec15bee6c49630b2cec5a21afd357dedf8` |
+| Tag | `v0.1.2` (tag object `68dfa8ac095c5c5dccb4df9646223911cc521c7f`) |
+| Commit | `a71d35d3ae39786ae99f57d7c51fcb0fade27acc` |
 | Packages | `openaevc` (feature-gated modules) and `openaevc-sdk` (git-only, `publish = false`), both from the same tag |
+| Protocol, extension contract and conformance suite | `0.1.0` |
+| OpenAEVC data root schema | `1` |
 
 Both packages are declared with `default-features = false`. Only `calve-app` enables `openaevc/runtime` (the SDK adds `transport`); every other crate compiles the protocol, crypto, core and extension-contract modules only. Mixing a crates.io `openaevc` with the git SDK would produce two incompatible packages and is rejected by `xtask check-architecture`, which also asserts that `Cargo.lock` resolves both packages to exactly the tag and commit above and that this matches the compiled-in `OPENAEVC_TAG`/`OPENAEVC_REVISION`.
 
 `clv version` shows the build pin (`openaevc_tag`, `openaevc_revision`, `openaevc_crate_version`, protocol). `clv doctor` shows the pin and the protocol and extension-contract versions negotiated with the running OpenAEVC runtime; Calve stops before Project mutations if either range has no overlap. Calve uses the SDK's signed request envelopes and the runtime admission path and never reads or writes OpenAEVC tables.
 
-OpenAEVC `v0.1.0` is never modified from Calve. Anything it cannot express is a Calve-owned, versioned contract (the Calve Integration Contract, ADR 0004) or an OpenAEVC proposal under `docs/proposals/`.
+Qualification and promotion check the ownership and size of current extension facts, including historical results for the sealed candidate. A stored qualification is a record of the earlier decision. Promotion preflight shows recorded checks and does not run a fresh qualification. If the policy and installed extensions admit new evidence, run verification or evaluation again, then qualify the sealed generation before promoting. An immutable mandatory Namespace policy that requires an obsolete fact may prevent qualification in that Namespace because the supported OpenAEVC API cannot remove that policy.
 
-## Known limits of v0.1.0
+Calve 0.1.0 used OpenAEVC v0.1.0 and bundled SQLite older than 3.54. Check [RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html) before opening databases from a less trusted source. The Calve 0.1.1 locked graph uses `rusqlite 0.43.0` with bundled SQLite 3.54.1.
 
-Calve works within these and does not hide them.
+## Known limits
 
 | Limit | Effect in Calve |
 |---|---|
@@ -28,6 +30,3 @@ Calve works within these and does not hide them.
 | `network.connect` is not a supported host capability | Extensions cannot be granted network access through the host. |
 | Objects imported by adopt-copy are inert history | They verify, and appear in no Baseline list. |
 | Writes to one Project are serialized | A concurrent writer gets the retryable `PROJECT_LOCKED`. |
-| Requires `rusqlite 0.37` with bundled SQLite older than 3.54 | Calve links the same SQLite (only one crate may link it). It is affected by RUSTSEC-2026-0459: opening a crafted database or WAL file can disclose uninitialized page-cache memory. Accepted by the owner while Calve stays on v0.1.0: Calve v0.1.0 ships with it as a known issue, and Calve v0.2.0 is planned to fix it; `deny.toml` names the exception, to be removed with an OpenAEVC release on `rusqlite` 0.41 or later. Reached only through files someone else wrote: `project adopt-copy` of a copied Project and backup restore. A local trial against OpenAEVC on `rusqlite 0.41` needed only the `rusqlite` feature `fallible_uint` in Calve, no code change. |
-
-Previous pin: `main` at `288b804fc2b7d178de9dd2de20d13e615aed02c8` over SSH (the M1 rollback point).
