@@ -578,18 +578,29 @@ fn authority_import_validates_the_bundle_before_writing() {
         assert!(closed.contains("no authority"), "{case}: {closed}");
     }
 
-    // A write that fails part-way (a file already at one identity's path) removes only what this
-    // import wrote; the file that was there is neither replaced nor deleted.
+    // A write that fails part-way removes only what this import wrote; a file that was there is
+    // neither replaced nor deleted. Identities are written in bundle order, so `reviewer.toml` is
+    // written before the write of `auditor.toml` meets the file already at its path.
     let file = there.path().join("genuine.json");
-    fs::write(&file, serde_json::to_vec(&genuine).unwrap()).unwrap();
+    let ordered = with_identities(serde_json::json!({
+        "reviewer.toml": identity,
+        "auditor.toml": genuine["identities"]["auditor.toml"],
+    }));
+    fs::write(&file, serde_json::to_vec(&ordered).unwrap()).unwrap();
     let leftover = authority.join("identities/auditor.toml");
     fs::create_dir_all(leftover.parent().unwrap()).unwrap();
     fs::write(&leftover, "left here by hand").unwrap();
     let failed = there.run(&["project", "authority-import", c, file.to_str().unwrap()]);
     assert!(!failed.success, "imported over an existing identity file");
+    assert!(
+        !failed.stderr.contains("nothing was imported"),
+        "refused before writing: {}",
+        failed.stderr
+    );
     assert_eq!(held(), vec![leftover.display().to_string()]);
     assert_eq!(fs::read_to_string(&leftover).unwrap(), "left here by hand");
     fs::remove_file(&leftover).unwrap();
+    fs::write(&file, serde_json::to_vec(&genuine).unwrap()).unwrap();
 
     // The genuine bundle imports right after the refusals, and the Project works with it.
     there.ok(&["project", "authority-import", c, file.to_str().unwrap()]);
