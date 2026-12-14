@@ -336,3 +336,109 @@ fn daemon_start_is_the_first_command_on_a_fresh_machine() {
     assert_eq!(mode & 0o777, 0o700);
     assert!(cli(&data, &["daemon", "stop"]).status.success());
 }
+
+/// Stops the daemon of a data root when dropped, so a failed assertion leaves none running.
+struct Stop<'a>(&'a Path);
+
+impl Drop for Stop<'_> {
+    fn drop(&mut self) {
+        let _ = cli(self.0, &["daemon", "stop"]);
+    }
+}
+
+/// The daemon keeps the working directory of the client that started it. A Project or file named
+/// by a relative path still means the one relative to the invoking client (M7 D-13): before the
+/// fix, `project authority-export . <file>` from Project B wrote Project A's authority into A, and
+/// `project rename .` renamed A.
+#[test]
+fn relative_project_and_file_paths_keep_the_clients_meaning_through_the_daemon() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let (a, b) = (temp.path().join("a"), temp.path().join("b"));
+    let run = |data: &Path, cwd: &Path, args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_clv"))
+            .isolated(data, data.join("config"))
+            .env_remove("XDG_RUNTIME_DIR")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{args:?}: {stderr}");
+        (
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+            stderr,
+        )
+    };
+    let via_daemon = |data: &Path, cwd: &Path, args: &[&str]| {
+        let (value, stderr) = run(
+            data,
+            cwd,
+            &[&["--json", "--verbose", "--no-daemon-start"], args].concat(),
+        );
+        assert!(stderr.contains("backend=daemon"), "{args:?}: {stderr}");
+        value
+    };
+    let id = |project: &Path| -> String {
+        let text = std::fs::read_to_string(project.join(".calve/project.toml")).unwrap();
+        text.parse::<toml::Table>().unwrap()["project_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    for (dir, name) in [(&a, "alpha"), (&b, "beta")] {
+        let p = dir.to_str().unwrap();
+        run(
+            &data,
+            temp.path(),
+            &["--json", "--direct", "init", p, "--name", name],
+        );
+    }
+    run(&data, &a, &["--json", "daemon", "start"]);
+    let _stop = Stop(&data);
+
+    via_daemon(
+        &data,
+        &b,
+        &["project", "authority-export", ".", "out.json", "--yes"],
+    );
+    assert!(
+        !a.join("out.json").exists(),
+        "written into the daemon's directory"
+    );
+    let bundle: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(b.join("out.json")).unwrap()).unwrap();
+    assert_eq!(bundle["project_id"], id(&b).as_str());
+    let mode = std::fs::metadata(b.join("out.json"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    via_daemon(&data, &b, &["project", "rename", ".", "renamed"]);
+    let shown = via_daemon(&data, &b, &["project", "show", "."]);
+    assert_eq!(shown["data"]["name"], "renamed", "{shown}");
+    let a_shown = via_daemon(&data, &b, &["project", "show", a.to_str().unwrap()]);
+    assert_eq!(a_shown["data"]["name"], "alpha", "{a_shown}");
+
+    // Another machine whose daemon started elsewhere: a relative import installs the authority
+    // for the copy the client is in.
+    let there = temp.path().join("there");
+    let (elsewhere, copy) = (temp.path().join("elsewhere"), temp.path().join("copy"));
+    std::fs::create_dir(&elsewhere).unwrap();
+    calve_testkit::copy_tree(&b, &copy);
+    std::fs::rename(copy.join("out.json"), copy.join("bundle.json")).unwrap();
+    run(&there, &elsewhere, &["--json", "daemon", "start"]);
+    let _stop_there = Stop(&there);
+    let imported = via_daemon(
+        &there,
+        &copy,
+        &["project", "authority-import", ".", "bundle.json"],
+    );
+    assert_eq!(
+        Path::new(imported["data"]["root"].as_str().unwrap()),
+        std::fs::canonicalize(&copy).unwrap(),
+        "{imported}"
+    );
+    via_daemon(&there, &copy, &["intent", "create", "after import"]);
+}

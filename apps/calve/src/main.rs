@@ -193,7 +193,35 @@ async fn run(cli: Cli, out: &Run) -> i32 {
                         | CatalogCommand::Reset { root: path, .. },
                 },
         } => *path = absolute(std::mem::take(path)),
+        Action::Project {
+            command: ProjectCommand::AuthorityImport { path, file },
+        } => {
+            *path = absolute(std::mem::take(path));
+            *file = absolute(std::mem::take(file));
+        }
+        Action::Project {
+            command: ProjectCommand::AuthorityExport { file, .. },
+        } => *file = absolute(std::mem::take(file)),
         _ => {}
+    }
+    // A Project argument (registered ID or path) that names a path here means that path, as
+    // `--project` does above.
+    if let Action::Project {
+        command:
+            ProjectCommand::Show { project }
+            | ProjectCommand::Unregister { project, .. }
+            | ProjectCommand::Relocate { project, .. }
+            | ProjectCommand::AuthorityExport { project, .. }
+            | ProjectCommand::Rename { project, .. }
+            | ProjectCommand::Identity { project }
+            | ProjectCommand::Health { project },
+    } = &mut command
+        && std::path::Path::new(project.as_str()).exists()
+        && let Ok(path) = absolute(PathBuf::from(project.as_str()))
+            .into_os_string()
+            .into_string()
+    {
+        *project = path;
     }
     if let Action::Extension {
         command:
