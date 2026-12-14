@@ -34,7 +34,9 @@ OpenAEVC v0.1.2 comes from its public tag over HTTPS, so no key or token is need
 
 Stop the old daemon with `clv daemon stop` before replacing the binaries. Back up your Project and its machine data directory after the daemon and other Calve processes have stopped. The Project contains the runtime and product databases, and the machine data directory holds Project authority, catalog trust state and Workspace registrations. Keep both copies private.
 
-Replace `clv` and `calved` together. Run `clv version` and then `clv doctor` in the Project. Use [recovery inspection](../reference/cli.md#clv-recover) if either reports a problem. See the [compatibility guide](../compatibility/openaevc.md) for changes to qualification.
+Replace `clv` and `calved` together. If a daemon of the other version is still running, every request through it fails with `DAEMON_INCOMPATIBLE` and nothing changes; stop it and let the new `calved` start. Run `clv version` and then `clv doctor` in the Project. Use [recovery inspection](../reference/cli.md#clv-recover) if either reports a problem. See the [compatibility guide](../compatibility/openaevc.md) for changes to qualification.
+
+Going back to Calve 0.1.0 reintroduces the security issues this release fixes, so it is not a supported rollback. To recover from a failed upgrade, restore the backup you made before upgrading.
 
 ## Add a catalog
 
