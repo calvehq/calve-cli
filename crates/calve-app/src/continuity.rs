@@ -81,6 +81,23 @@ fn event_at(src: &impl Events, seq: u64) -> Result<Option<Event>> {
         .filter(|e| e.sequence == seq))
 }
 
+/// Whether `key` holds a valid object signature on `env`.
+pub(crate) fn signed_by(
+    env: &ObjectEnvelope,
+    key: &PublicKey,
+) -> std::result::Result<bool, String> {
+    let digest = openaevc::core::signing_digest(env).map_err(|e| e.message)?;
+    Ok(env.signatures.iter().any(|s| {
+        s.public_key == *key
+            && openaevc::crypto::verify_entry(
+                s,
+                openaevc::crypto::Domain::Object,
+                digest.as_bytes(),
+            )
+            .is_ok()
+    }))
+}
+
 /// A signed checkpoint that is genuine (runtime key) and agrees with the current journal.
 fn check_signed(
     src: &impl Events,
@@ -89,17 +106,7 @@ fn check_signed(
 ) -> std::result::Result<JournalCheckpoint, String> {
     let body: JournalCheckpoint =
         serde_json::from_value(env.body.clone()).map_err(|e| format!("checkpoint body: {e}"))?;
-    let digest = openaevc::core::signing_digest(env).map_err(|e| e.message)?;
-    let signed = env.signatures.iter().any(|s| {
-        s.public_key == *runtime_key
-            && openaevc::crypto::verify_entry(
-                s,
-                openaevc::crypto::Domain::Object,
-                digest.as_bytes(),
-            )
-            .is_ok()
-    });
-    if !signed {
+    if !signed_by(env, runtime_key)? {
         return Err("the journal checkpoint is not signed by this Project's runtime key".into());
     }
     match event_at(src, body.sequence).map_err(|e| e.to_string())? {

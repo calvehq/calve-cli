@@ -41,6 +41,24 @@ fn name_ok(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// An exported identity file `<name>.toml` (D-12 import check): the principal it acts as and the
+/// public key of its seed, or why it is not a usable identity file.
+pub(crate) fn check_file(
+    file: &str,
+    text: &str,
+) -> std::result::Result<(PrincipalId, openaevc::protocol::PublicKey), &'static str> {
+    let name = file
+        .strip_suffix(".toml")
+        .filter(|n| name_ok(n))
+        .ok_or("has an invalid file name")?;
+    let parsed: IdentityFile = toml::from_str(text).map_err(|_| "is not an identity file")?;
+    if parsed.name != name {
+        return Err("is named for another identity");
+    }
+    let key = crate::signing_key(&parsed.seed).map_err(|_| "has a seed that is not a key")?;
+    Ok((parsed.principal, key.public_key()))
+}
+
 impl Project {
     fn identity_path(&self, name: &str) -> Result<std::path::PathBuf> {
         Ok(crate::authority::identities_dir(&self.identity.project_id)?

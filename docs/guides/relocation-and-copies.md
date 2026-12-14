@@ -32,6 +32,14 @@ clv project authority-export <project> authority.json --yes      # on this machi
 clv project authority-import /path/to/copy authority.json        # on the other
 ```
 
+The import checks the whole file against the Project's store before it writes anything. The keys must be the Project's own, and each identity's key must be the one its principal was registered with. A file that is damaged, belongs to another Project or does not match is refused with the reason and `nothing was imported`. Nothing is written, so you can import the genuine file straight away. The import never replaces an authority this machine already holds. It answers `ALREADY_EXISTS` and leaves that authority unchanged.
+
+**An authority imported by Calve 0.1.0 can be invalid.** That version accepted an empty or unreadable key text. If it did, the Project refuses to open with `INVALID_CONFIGURATION`, and a new import answers `ALREADY_EXISTS`. Calve does not repair or remove it. Do the following only on a machine that got the authority through `authority-import`. If the Project was created on this machine, its authority directory may hold the only copy of its keys. Restore that from a backup instead.
+
+1. Stop the daemon with `clv daemon stop`.
+2. Move `<data dir>/calve/authority/<project-id>/` out of the data directory. Keep it until the Project opens again.
+3. Import the genuine file with `clv project authority-import`.
+
 **What this does not do:** nothing coordinates between machines. If you import an authority and keep using the original, there are two writers with one identity, and Calve on each machine cannot know about the other.
 
 ## Something looks wrong

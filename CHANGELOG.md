@@ -13,6 +13,7 @@ All notable changes to Calve are documented here.
 ### Fixed
 
 - Check a staged product backup against the destination Project's identity and journal before replacing the live database.
+- `clv project authority-import` checks the whole authority file against the Project's store before writing anything. Empty, malformed or mismatched keys and identities are refused, so the genuine file can be imported straight away. An invalid authority imported by Calve 0.1.0 is left in place and still fails closed; the relocation guide describes how to recover from it.
 - Include the runtime's evidence refusal in failed promotion diagnostics. The console describes promotion preflight as recorded checks.
 
 ## 0.1.0 (2026-11-18)

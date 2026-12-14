@@ -374,3 +374,290 @@ fn test_d_product_state_rebuilds_without_a_backup() {
     ]);
     assert!(again.contains("exists"), "{again}");
 }
+
+/// D-12: `project authority-import` checks the whole bundle against the Project before it writes
+/// anything. Empty, malformed or mismatched keys and identities are refused with no key material in
+/// the error and nothing persisted, so the genuine bundle then imports without manual cleanup and
+/// the Project opens with its authority. An authority already held here is never replaced.
+#[test]
+fn authority_import_validates_the_bundle_before_writing() {
+    let here = Env::new(env!("CARGO_BIN_EXE_clv"));
+    let export = |name: &str| {
+        let root = here.path().join(name);
+        let p = root.to_str().unwrap();
+        here.ok(&["init", p, "--no-register"]);
+        here.ok(&["--project", p, "authority", "identity-add", "reviewer"]);
+        here.ok(&["--project", p, "authority", "identity-add", "auditor"]);
+        let file = here.path().join(format!("{name}.json"));
+        here.ok(&[
+            "project",
+            "authority-export",
+            p,
+            file.to_str().unwrap(),
+            "--yes",
+        ]);
+        let bundle: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        (root, bundle)
+    };
+    let (root, genuine) = export("project");
+    let (_, other) = export("other");
+    let id = genuine["project_id"].as_str().unwrap().to_owned();
+
+    let there = Env::new(env!("CARGO_BIN_EXE_clv"));
+    let copy = there.path().join("project");
+    calve_testkit::copy_tree(&root, &copy);
+    let c = copy.to_str().unwrap();
+    let authority = there.path().join("d/calve/authority").join(&id);
+    let held = || -> Vec<String> {
+        let mut files: Vec<String> = walk(&authority);
+        files.sort();
+        files
+    };
+    fn walk(dir: &std::path::Path) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return vec![];
+        };
+        entries
+            .flatten()
+            .flat_map(|e| {
+                let path = e.path();
+                if path.is_dir() {
+                    walk(&path)
+                } else {
+                    vec![path.display().to_string()]
+                }
+            })
+            .collect()
+    }
+    let edit_toml = |text: &str, key: &str, value: toml::Value| -> String {
+        let mut doc: toml::Table = text.parse().unwrap();
+        doc.insert(key.into(), value);
+        toml::to_string(&doc).unwrap()
+    };
+    let field = |text: &str, key: &str| -> toml::Value {
+        text.parse::<toml::Table>().unwrap()[key].clone()
+    };
+    let keys = genuine["keys"].as_str().unwrap();
+    let identity = genuine["identities"]["reviewer.toml"].as_str().unwrap();
+    let other_identity = other["identities"]["reviewer.toml"].as_str().unwrap();
+    let with_keys = |k: &str| {
+        let mut b = genuine.clone();
+        b["keys"] = k.into();
+        b
+    };
+    let with_identities = |ids: serde_json::Value| {
+        let mut b = genuine.clone();
+        b["identities"] = ids;
+        b
+    };
+    let short_seed = toml::Value::Array(vec![toml::Value::Integer(1); 31]);
+    let cases = [
+        (
+            "empty keys",
+            "its keys are not a Calve key file",
+            with_keys(""),
+        ),
+        (
+            "malformed keys",
+            "its keys are not a Calve key file",
+            with_keys("admin_seed = [1, 2"),
+        ),
+        (
+            "missing key field",
+            "its keys are not a Calve key file",
+            with_keys(&{
+                let mut doc: toml::Table = keys.parse().unwrap();
+                doc.remove("runtime_seed");
+                toml::to_string(&doc).unwrap()
+            }),
+        ),
+        (
+            "short root seed",
+            "its root seed is not a key",
+            with_keys(&edit_toml(keys, "root_seed", short_seed.clone())),
+        ),
+        (
+            "short admin seed",
+            "its admin seed is not a key",
+            with_keys(&edit_toml(keys, "admin_seed", short_seed.clone())),
+        ),
+        (
+            "another Project's root seed",
+            "its root key is not this Project's",
+            with_keys(&edit_toml(
+                keys,
+                "root_seed",
+                field(other["keys"].as_str().unwrap(), "root_seed"),
+            )),
+        ),
+        (
+            "another Project's runtime seed",
+            "its runtime key did not sign this Project's receipts",
+            with_keys(&edit_toml(
+                keys,
+                "runtime_seed",
+                field(other["keys"].as_str().unwrap(), "runtime_seed"),
+            )),
+        ),
+        (
+            "identity seed of another principal",
+            "holds a key that is not its principal's",
+            with_identities(serde_json::json!({
+                "reviewer.toml": edit_toml(identity, "seed", field(other_identity, "seed"))
+            })),
+        ),
+        (
+            "valid and invalid identities",
+            "has a seed that is not a key",
+            with_identities(serde_json::json!({
+                "auditor.toml": genuine["identities"]["auditor.toml"],
+                "reviewer.toml": edit_toml(identity, "seed", short_seed.clone()),
+            })),
+        ),
+        (
+            "identity file named for another identity",
+            "is named for another identity",
+            with_identities(serde_json::json!({
+                "someone.toml": identity
+            })),
+        ),
+        (
+            "identity that is not TOML",
+            "is not an identity file",
+            with_identities(serde_json::json!({
+                "reviewer.toml": "seed = ["
+            })),
+        ),
+    ];
+    let secrets = [keys.to_owned(), identity.to_owned()];
+    // The Project's own state, less what merely opening a store touches (its lock, SQLite's WAL).
+    let project_state = || -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<(String, Vec<u8>)> = walk(&copy.join(".calve"))
+            .into_iter()
+            .filter(|f| !f.ends_with(".lock") && !f.ends_with("-wal") && !f.ends_with("-shm"))
+            .map(|f| {
+                let bytes = fs::read(&f).unwrap();
+                (f, bytes)
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    let state_before = project_state();
+    assert!(!state_before.is_empty());
+    for (case, reason, bundle) in cases {
+        let file = there.path().join("bundle.json");
+        fs::write(&file, serde_json::to_vec(&bundle).unwrap()).unwrap();
+        let refused = there.run(&["project", "authority-import", c, file.to_str().unwrap()]);
+        assert!(!refused.success, "{case}: imported");
+        assert!(
+            refused.stderr.contains(reason) && refused.stderr.contains("nothing was imported"),
+            "{case}: {}",
+            refused.stderr
+        );
+        for secret in &secrets {
+            for line in secret.lines().filter(|l| l.contains("seed")) {
+                let digits = line.split('=').nth(1).unwrap().trim();
+                assert!(
+                    !refused.stderr.contains(digits),
+                    "{case}: key material in {}",
+                    refused.stderr
+                );
+            }
+        }
+        assert_eq!(
+            held(),
+            Vec::<String>::new(),
+            "{case}: persisted authority files"
+        );
+        assert!(
+            project_state() == state_before,
+            "{case}: changed the Project's state"
+        );
+        let closed = there.fails(&["--project", c, "intent", "create", "no authority"]);
+        assert!(closed.contains("no authority"), "{case}: {closed}");
+    }
+
+    // A write that fails part-way (a file already at one identity's path) removes only what this
+    // import wrote; the file that was there is neither replaced nor deleted.
+    let file = there.path().join("genuine.json");
+    fs::write(&file, serde_json::to_vec(&genuine).unwrap()).unwrap();
+    let leftover = authority.join("identities/auditor.toml");
+    fs::create_dir_all(leftover.parent().unwrap()).unwrap();
+    fs::write(&leftover, "left here by hand").unwrap();
+    let failed = there.run(&["project", "authority-import", c, file.to_str().unwrap()]);
+    assert!(!failed.success, "imported over an existing identity file");
+    assert_eq!(held(), vec![leftover.display().to_string()]);
+    assert_eq!(fs::read_to_string(&leftover).unwrap(), "left here by hand");
+    fs::remove_file(&leftover).unwrap();
+
+    // The genuine bundle imports right after the refusals, and the Project works with it.
+    there.ok(&["project", "authority-import", c, file.to_str().unwrap()]);
+    there.ok(&["--project", c, "intent", "create", "imported"]);
+    let reviewer = there.ok(&[
+        "--project",
+        c,
+        "--as",
+        "reviewer",
+        "authority",
+        "principals",
+    ]);
+    assert!(
+        reviewer.as_array().is_some_and(|p| !p.is_empty()),
+        "{reviewer}"
+    );
+
+    // An authority held here is kept, whatever is offered.
+    let before: Vec<(String, Vec<u8>)> = held()
+        .into_iter()
+        .map(|f| {
+            let b = fs::read(&f).unwrap();
+            (f, b)
+        })
+        .collect();
+    for bundle in [genuine.clone(), with_keys("")] {
+        fs::write(&file, serde_json::to_vec(&bundle).unwrap()).unwrap();
+        let again = there.run(&["project", "authority-import", c, file.to_str().unwrap()]);
+        assert!(!again.success);
+        assert!(again.stderr.contains("ALREADY_EXISTS"), "{}", again.stderr);
+        let after: Vec<(String, Vec<u8>)> = held()
+            .into_iter()
+            .map(|f| {
+                let b = fs::read(&f).unwrap();
+                (f, b)
+            })
+            .collect();
+        assert_eq!(before, after, "the held authority changed");
+    }
+
+    // An invalid authority an earlier Calve accepted is not repaired: the Project still fails
+    // closed and an import is refused. The documented recovery (move the imported authority
+    // directory aside, then import the genuine file) works.
+    let third = Env::new(env!("CARGO_BIN_EXE_clv"));
+    let copy3 = third.path().join("project");
+    calve_testkit::copy_tree(&root, &copy3);
+    let c3 = copy3.to_str().unwrap();
+    let damaged = third.path().join("d/calve/authority").join(&id);
+    fs::create_dir_all(&damaged).unwrap();
+    let keys3 = damaged.join("keys.toml");
+    fs::write(&keys3, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&keys3, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let open = third.fails(&["--project", c3, "intent", "create", "damaged"]);
+    assert!(open.contains("INVALID_CONFIGURATION"), "{open}");
+    let refused = third.run(&["project", "authority-import", c3, file.to_str().unwrap()]);
+    assert!(
+        refused.stderr.contains("ALREADY_EXISTS"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(fs::read(&keys3).unwrap(), b"");
+    let aside = third.path().join("authority-aside");
+    fs::rename(&damaged, &aside).unwrap();
+    fs::write(&file, serde_json::to_vec(&genuine).unwrap()).unwrap();
+    third.ok(&["project", "authority-import", c3, file.to_str().unwrap()]);
+    third.ok(&["--project", c3, "intent", "create", "recovered"]);
+}
