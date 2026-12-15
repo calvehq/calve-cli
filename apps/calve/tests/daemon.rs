@@ -420,6 +420,16 @@ fn relative_project_and_file_paths_keep_the_clients_meaning_through_the_daemon()
     assert_eq!(shown["data"]["name"], "renamed", "{shown}");
     let a_shown = via_daemon(&data, &b, &["project", "show", a.to_str().unwrap()]);
     assert_eq!(a_shown["data"]["name"], "alpha", "{a_shown}");
+    // F-04: a Workspace takes a registered Project by its path, the client's path.
+    via_daemon(&data, &b, &["workspace", "create", "team"]);
+    let team = via_daemon(&data, &b, &["workspace", "add-project", "team", "."]);
+    let members: Vec<&str> = team["data"]["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["project_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(members, [id(&b).as_str()], "{team}");
 
     // Another machine whose daemon started elsewhere: a relative import installs the authority
     // for the copy the client is in.

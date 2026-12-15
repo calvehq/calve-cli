@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use calve_api::errors::{exit, exit_code};
 use calve_api::{
-    Action, CatalogCommand, ExtensionCommand, Fault, Outcome, ProjectCommand, Request, RequestScope,
+    Action, CatalogCommand, ExtensionCommand, Fault, Outcome, ProjectCommand, Request,
+    RequestScope, WorkspaceCommand,
 };
 use calve_client::{Backend, Client, Options};
 use clap::{CommandFactory as _, FromArgMatches as _, Parser};
@@ -215,6 +216,9 @@ async fn run(cli: Cli, out: &Run) -> i32 {
             | ProjectCommand::Rename { project, .. }
             | ProjectCommand::Identity { project }
             | ProjectCommand::Health { project },
+    }
+    | Action::Workspace {
+        command: WorkspaceCommand::AddProject { project, .. },
     } = &mut command
         && std::path::Path::new(project.as_str()).exists()
         && let Ok(path) = absolute(PathBuf::from(project.as_str()))

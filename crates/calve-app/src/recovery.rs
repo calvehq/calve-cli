@@ -146,24 +146,30 @@ pub fn inspect(root: &Path) -> Result<Value> {
             }
             let continuity = match (&identity, &db) {
                 (Some(i), Some(db)) if product["pending_migration"] == false => {
-                    let runtime_key = crate::project_runtime_key(&state)?;
-                    match crate::continuity::verify(
-                        db,
-                        i,
-                        &crate::continuity::StoreEvents {
-                            store: &store,
-                            namespace: i.namespace_id,
+                    // Without the runtime key continuity cannot be checked; say so and report the
+                    // rest, rather than failing the whole read-only report.
+                    match crate::project_runtime_key(&state) {
+                        Err(e) => json!({"state": "error", "error": format!(
+                            "continuity not checked: the Project authority on this machine cannot be read ({e})"
+                        )}),
+                        Ok(runtime_key) => match crate::continuity::verify(
+                            db,
+                            i,
+                            &crate::continuity::StoreEvents {
+                                store: &store,
+                                namespace: i.namespace_id,
+                            },
+                            &runtime_key,
+                            false,
+                        ) {
+                            Ok(r) => json!({"state": "ok", "report": r}),
+                            Err(crate::Error::Detailed {
+                                message, detail, ..
+                            }) => {
+                                json!({"state": "recovery_required", "message": message, "detail": detail})
+                            }
+                            Err(e) => json!({"state": "error", "error": e.to_string()}),
                         },
-                        &runtime_key,
-                        false,
-                    ) {
-                        Ok(r) => json!({"state": "ok", "report": r}),
-                        Err(crate::Error::Detailed {
-                            message, detail, ..
-                        }) => {
-                            json!({"state": "recovery_required", "message": message, "detail": detail})
-                        }
-                        Err(e) => json!({"state": "error", "error": e.to_string()}),
                     }
                 }
                 _ => json!({"state": "not_checked"}),

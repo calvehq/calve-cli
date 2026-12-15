@@ -15,6 +15,9 @@ All notable changes to Calve are documented here.
 - Check a staged product backup against the destination Project's identity and journal before replacing the live database.
 - Resolve a relative Project path or file in `clv project` commands against the directory `clv` runs in, also when `calved` runs the command. Before, `calved` resolved it against the directory of the command that started it. `clv project authority-export . <file>` could then write another Project's authority into that Project's directory, and `rename`, `unregister` or `relocate` could change another registered Project.
 - `clv project authority-import` checks the whole authority file against the Project's store before writing anything. Empty, malformed or mismatched keys and identities are refused, so the genuine file can be imported straight away. An invalid authority imported by Calve 0.1.0 is left in place and still fails closed; the relocation guide describes how to recover from it.
+- `clv daemon stop` and `clv daemon restart` stop a daemon of another Calve version, as the `DAEMON_INCOMPATIBLE` message advises, and `clv daemon status` reports it as running. Before, `stop` reported `running: false` while that daemon kept running, and `restart` failed. Requests to such a daemon are still refused.
+- `clv workspace add-project` accepts the registered Project's path, as its other Project arguments do. Before, a path failed with `INTERNAL` ("FOREIGN KEY constraint failed").
+- `clv recover inspect` reports continuity as not checked when this machine's Project authority cannot be read, and reports the rest, instead of failing. Opening a Project names the authority file it cannot read.
 - Include the runtime's evidence refusal in failed promotion diagnostics. The console describes promotion preflight as recorded checks.
 
 ## 0.1.0 (2026-11-18)

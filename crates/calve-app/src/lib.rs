@@ -1491,7 +1491,15 @@ impl Project {
                 ));
             }
         }
-        let keys: Keys = toml::from_str(&fs::read_to_string(key_path)?)?;
+        let keys: Keys = toml::from_str(&fs::read_to_string(&key_path).map_err(|e| {
+            coded(
+                "IO_ERROR",
+                format!(
+                    "cannot read the Project authority {}: {e}",
+                    key_path.display()
+                ),
+            )
+        })?)?;
         // §46.4 gate, nothing written until every check passed: product database version,
         // OpenAEVC protocol/contract, enabled extensions.
         let db_path = state.join("product.sqlite3");

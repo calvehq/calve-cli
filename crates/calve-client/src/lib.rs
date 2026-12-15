@@ -229,7 +229,12 @@ impl Client {
             }
             DaemonCommand::Status => Ok(match daemon_alive(&endpoint).await {
                 Some(version) => json!({"running":true,"endpoint":endpoint,"version":version}),
-                None => json!({"running":false,"endpoint":endpoint}),
+                // Another Calve version: running, but it serves no request from this client.
+                None => match calve_ipc::daemon_version(&endpoint).await {
+                    Ok((calve, revision)) => json!({"running":true,"endpoint":endpoint,
+                        "version":{"calve":calve,"openaevc_revision":revision}}),
+                    Err(_) => json!({"running":false,"endpoint":endpoint}),
+                },
             }),
             DaemonCommand::Start => {
                 if let Some(version) = daemon_alive(&endpoint).await {
@@ -283,12 +288,22 @@ impl Client {
                 ))
             }
             DaemonCommand::Stop => {
-                if daemon_alive(&endpoint).await.is_none() {
-                    return Ok(json!({"running":false}));
-                }
-                let pid = calve_ipc::shutdown(&endpoint).await.map_err(ipc_error)?;
+                // Nothing to stop only when nothing listens (as `send` decides); a daemon of
+                // another version is stopped too, never reported as stopped while it runs.
+                let pid = match calve_ipc::shutdown(&endpoint).await {
+                    Ok(pid) => pid,
+                    Err(calve_ipc::Error::Io(error))
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                        ) =>
+                    {
+                        return Ok(json!({"running":false}));
+                    }
+                    Err(error) => return Err(ipc_error(error)),
+                };
                 for _ in 0..200 {
-                    if daemon_alive(&endpoint).await.is_none()
+                    if calve_ipc::daemon_version(&endpoint).await.is_err()
                         && (cfg!(windows) || !endpoint.exists())
                     {
                         return Ok(json!({"running":false,"stopped_pid":pid.to_string()}));
