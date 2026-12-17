@@ -13,4 +13,17 @@ Commands without a JSON mode: `console`, `daemon serve`, `daemon restart`, `daem
 
 **Typed contracts.** For `status`, `capture list`, `supersede list`, `materialize list|resume|resolve|rollback`, `inbox summary` and `maintenance gc`, the response type in `calve_api::responses` is the contract: Calve builds the output through it, the schema is generated from it with schemars (optional fields, nullability and every enum variant come from the type), and `json-schemas` fails when a committed schema differs from its type or a recorded output does not deserialize into it with no unknown field.
 
-The other schemas are inferred from the recorded outputs, so they are as precise as the tests: a field that every recorded output carried is `required`, and a value never observed as `null` is not nullable.
+The other schemas are inferred from the recorded outputs, so they are as precise as the tests: a field that every recorded output carried is `required`, and a value never observed as `null` is not nullable. Schemas may also use `const`, `if`/`then`/`else` and `allOf`, which `json-schemas` enforces, to make a field required only in the states that always carry it.
+
+**`recover inspect` (corrected in Calve 0.1.1).** Its schema was inferred from healthy Projects only, so it did not describe every response Calve 0.1.0 already emits; it now does, and the API version stays v1. Consumers must handle, by state:
+
+| Field | States and fields |
+|---|---|
+| `identity` | object, or `null` when `.calve/project.toml` cannot be read |
+| `projection_lag` | always present; `null` before the first projection checkpoint (for example a new Project) or without a product database |
+| `writer_lock` | `absent` (no lock file yet); `free` with `last_owner`; `held` with `owner`. An owner record that cannot be read is `null` |
+| `product_db` | `missing`; `unreadable` with `error`; `ok` or `corrupt` with `schema`, `supported_schema`, `pending_migration`, `newer_than_supported`, `integrity` and `binding` (`binding` may be `null`) |
+| `openaevc` | `in_use` with `note`; `unavailable` with `error`; `ok` or `corrupt` with `integrity_problems`, `events`, `objects`, `journal_head` and `continuity` |
+| `openaevc.continuity` | `ok` with `report`; `recovery_required` with `message` and `detail`; `error` with `error` (from 0.1.1 also when this machine's authority cannot be read, where 0.1.0 failed the whole command); `not_checked` |
+
+Only `continuity.state == "ok"` means continuity was verified.

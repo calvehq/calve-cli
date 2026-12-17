@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "clv recover inspect --json",
-  "description": "The `data` of the v1 envelope {\"api_version\":\"1\",\"command\",\"data\"}. Additional properties may appear within v1.",
+  "description": "The `data` of the v1 envelope {\"api_version\":\"1\",\"command\",\"data\"}. Additional properties may appear within v1. Which fields of `identity`, `product_db`, `openaevc`, `openaevc.continuity`, `writer_lock` and `projection_lag` are present, or null, depends on the reported state (see docs/reference/json-api.md).",
   "schema": {
     "type": "object",
     "properties": {
@@ -70,7 +70,10 @@
         }
       },
       "identity": {
-        "type": "object",
+        "type": [
+          "object",
+          "null"
+        ],
         "properties": {
           "namespace_id": {
             "type": "string"
@@ -131,11 +134,71 @@
               },
               "state": {
                 "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "detail": {},
+              "error": {
+                "type": "string"
               }
             },
             "required": [
-              "report",
               "state"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "state": {
+                      "const": "ok"
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "report"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "state": {
+                      "const": "recovery_required"
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "message",
+                    "detail"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "state": {
+                      "const": "error"
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
             ]
           },
           "events": {
@@ -153,22 +216,104 @@
           },
           "state": {
             "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
           }
         },
         "required": [
-          "continuity",
-          "events",
-          "integrity_problems",
-          "journal_head",
-          "objects",
           "state"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "ok"
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "required": [
+                "continuity",
+                "events",
+                "integrity_problems",
+                "journal_head",
+                "objects"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "corrupt"
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "required": [
+                "continuity",
+                "events",
+                "integrity_problems",
+                "journal_head",
+                "objects"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "in_use"
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "required": [
+                "note"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "unavailable"
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "required": [
+                "error"
+              ]
+            }
+          }
         ]
       },
       "product_db": {
         "type": "object",
         "properties": {
           "binding": {
-            "type": "object",
+            "type": [
+              "object",
+              "null"
+            ],
             "properties": {
               "checkpoint_seq": {
                 "type": "integer"
@@ -211,20 +356,83 @@
           },
           "supported_schema": {
             "type": "integer"
+          },
+          "error": {
+            "type": "string"
           }
         },
         "required": [
-          "binding",
-          "integrity",
-          "newer_than_supported",
-          "pending_migration",
-          "schema",
-          "state",
-          "supported_schema"
+          "state"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "ok"
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "required": [
+                "binding",
+                "integrity",
+                "newer_than_supported",
+                "pending_migration",
+                "schema",
+                "supported_schema"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "corrupt"
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "required": [
+                "binding",
+                "integrity",
+                "newer_than_supported",
+                "pending_migration",
+                "schema",
+                "supported_schema"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "unreadable"
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "required": [
+                "error"
+              ]
+            }
+          }
         ]
       },
       "projection_lag": {
-        "type": "object",
+        "type": [
+          "object",
+          "null"
+        ],
         "properties": {
           "packs": {
             "type": "integer"
@@ -244,7 +452,10 @@
         "type": "object",
         "properties": {
           "last_owner": {
-            "type": "object",
+            "type": [
+              "object",
+              "null"
+            ],
             "properties": {
               "host": {
                 "type": "string"
@@ -272,11 +483,76 @@
           },
           "state": {
             "type": "string"
+          },
+          "owner": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "nonce": {
+                "type": "string"
+              },
+              "pid": {
+                "type": "integer"
+              },
+              "session": {
+                "type": "string"
+              },
+              "started": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "host",
+              "nonce",
+              "pid",
+              "session",
+              "started"
+            ]
           }
         },
         "required": [
-          "last_owner",
           "state"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "free"
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "required": [
+                "last_owner"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "held"
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "required": [
+                "owner"
+              ]
+            }
+          }
         ]
       }
     },
