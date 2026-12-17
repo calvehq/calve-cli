@@ -42,8 +42,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 toml = "0.8"
 unicode-width = "0.2"
 uuid = { version = "1", features = ["v7", "serde"] }
-wasmi = "=2.0.0"
-wasmi_core = "=2.0.0"
+wasmi = "=2.0.3"
+wasmi_core = "=2.0.3"
 wasmparser = "0.261"
 wat = "1.262"
 sha2 = "0.10"

@@ -9,6 +9,7 @@ All notable changes to Calve are documented here.
 - Pin the OpenAEVC v0.1.2 runtime and SDK. Qualification and promotion enforce the runtime's fact ownership and size rules for stored and new results. The protocol, extension contract and data root schema retain their existing versions.
 - Align the bundled SQLite and Ed25519 dependencies with the pinned runtime to address [RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html) and [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html). Remove the RUSTSEC-2026-0459 exception from `deny.toml`.
 - Move `serde_json` to 1.0.157, the runtime's minimum, which also addresses [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html), [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) and [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html).
+- Move the extension sandbox's WebAssembly runtime `wasmi` from 2.0.0, which is yanked, to 2.0.3. [GHSA-qrr7-2g7f-r9rg](https://github.com/wasmi-labs/wasmi/security/advisories/GHSA-qrr7-2g7f-r9rg) affects only builds with `simd` and without `memory64`; Calve builds with `memory64` and without `simd`, so it was not affected.
 
 ### Fixed
 
