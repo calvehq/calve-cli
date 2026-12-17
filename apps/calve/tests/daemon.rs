@@ -452,3 +452,72 @@ fn relative_project_and_file_paths_keep_the_clients_meaning_through_the_daemon()
     );
     via_daemon(&there, &copy, &["intent", "create", "after import"]);
 }
+
+/// D-14: only an endpoint where nothing listens means no daemon. Something answering with a
+/// broken handshake is reported as an error by `status` and `stop`, never as "not running";
+/// a stale socket with no listener is "not running".
+#[test]
+fn a_failed_handshake_is_not_read_as_no_daemon() {
+    let temp = tempfile::tempdir().unwrap();
+    let status = |data: &Path, endpoint: &Path, command: &str| {
+        cli(
+            data,
+            &[
+                "--endpoint",
+                endpoint.to_str().unwrap(),
+                "--json",
+                "daemon",
+                command,
+            ],
+        )
+    };
+    let socket_dir = |data: &Path| {
+        let dir = data.join("calve");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        dir.join("daemon.sock")
+    };
+
+    // A listener that reads the hello frame and answers with an invalid (empty) frame.
+    let data = temp.path().join("broken");
+    let endpoint = socket_dir(&data);
+    let listener = std::os::unix::net::UnixListener::bind(&endpoint).unwrap();
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut len = [0u8; 4];
+            if stream.read_exact(&mut len).is_ok() {
+                let mut body = vec![0u8; u32::from_be_bytes(len) as usize];
+                let _ = stream.read_exact(&mut body);
+                let _ = stream.write_all(&[0, 0, 0, 0]);
+            }
+        }
+    });
+    for command in ["status", "stop"] {
+        let out = status(&data, &endpoint, command);
+        assert!(
+            !out.status.success(),
+            "{command} read a broken handshake as no daemon: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(out.stdout.is_empty(), "{command}");
+    }
+
+    // A stale socket: the file remains, nothing listens.
+    let data = temp.path().join("stale");
+    let endpoint = socket_dir(&data);
+    drop(std::os::unix::net::UnixListener::bind(&endpoint).unwrap());
+    assert!(endpoint.exists());
+    for command in ["status", "stop"] {
+        let out = status(&data, &endpoint, command);
+        assert!(
+            out.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            calve_testkit::json_data(&out.stdout)["running"],
+            false,
+            "{command}"
+        );
+    }
+}
