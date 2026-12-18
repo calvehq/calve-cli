@@ -360,3 +360,58 @@ fn status_and_stop_read_only_an_unserved_pipe_as_no_daemon() {
         "stop ended a daemon it refused"
     );
 }
+
+/// F-17 on Windows: the pipe closes before the daemon exits, and `daemon stop` waits for the
+/// process, so a direct command right after it finds the Project released. The pause holds the
+/// exiting daemon, its Project still open, after the pipe is gone.
+#[test]
+fn a_direct_command_right_after_stop_finds_the_project_released() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let project = temp.path().join("project");
+    let p = project.to_str().unwrap();
+    let pipe = unique_pipe();
+    let clv = |args: &[&str]| {
+        let out = Command::new(bin("clv.exe"))
+            .envs(machine(&data))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    clv(&["--json", "--direct", "init", p]);
+    let _d = Daemon(
+        Command::new(bin("calved.exe"))
+            .envs(machine(&data))
+            .env("CALVE_TEST_PAUSE", "daemon.exit=1500")
+            .args(["--endpoint", &pipe])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_running(&data, &pipe);
+    // Served by the daemon, which now holds the Project open.
+    clv(&[
+        "--endpoint",
+        &pipe,
+        "--json",
+        "--no-daemon-start",
+        "--project",
+        p,
+        "status",
+    ]);
+    clv(&["--endpoint", &pipe, "--json", "daemon", "stop"]);
+    clv(&[
+        "--json",
+        "--direct",
+        "--project",
+        p,
+        "maintenance",
+        "verify-store",
+    ]);
+}

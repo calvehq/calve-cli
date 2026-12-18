@@ -337,6 +337,50 @@ fn daemon_start_is_the_first_command_on_a_fresh_machine() {
     assert!(cli(&data, &["daemon", "stop"]).status.success());
 }
 
+/// F-17: `daemon stop` returns only after the daemon process has exited, so a direct command run
+/// right after it finds the Projects the daemon had open released. The pause holds the exiting
+/// daemon after its socket is gone; before the fix the direct command then failed every time.
+#[test]
+fn a_direct_command_right_after_stop_finds_the_project_released() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let project = temp.path().join("project");
+    let p = project.to_str().unwrap();
+    let ok = |out: std::process::Output| {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    ok(cli(&data, &["--json", "--direct", "init", p]));
+    ok(Command::new(env!("CARGO_BIN_EXE_clv"))
+        .isolated(&data, data.join("config"))
+        .env_remove("XDG_RUNTIME_DIR")
+        .env("CALVE_TEST_PAUSE", "daemon.exit=1500")
+        .args(["--json", "daemon", "start"])
+        .output()
+        .unwrap());
+    let _stop = Stop(&data);
+    // Served by the daemon, which now holds the Project open.
+    ok(cli(
+        &data,
+        &["--json", "--no-daemon-start", "--project", p, "status"],
+    ));
+    ok(cli(&data, &["--json", "daemon", "stop"]));
+    ok(cli(
+        &data,
+        &[
+            "--json",
+            "--direct",
+            "--project",
+            p,
+            "maintenance",
+            "verify-store",
+        ],
+    ));
+}
+
 /// Stops the daemon of a data root when dropped, so a failed assertion leaves none running.
 struct Stop<'a>(&'a Path);
 

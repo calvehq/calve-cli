@@ -71,6 +71,36 @@ fn nothing_listens(error: &calve_ipc::Error) -> bool {
         if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused))
 }
 
+/// Whether process `pid` has not exited. A daemon's Projects keep their OpenAEVC runtime and
+/// writer locks open until its process exits, after its endpoint is gone (F-17). A zombie has
+/// exited and closed its files.
+fn process_running(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        // `/proc/<pid>/stat`: the state follows the parenthesized command name.
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| {
+                let rest = &stat[stat.rfind(')')? + 1..];
+                rest.trim_start().chars().next()
+            })
+            .is_some_and(|state| state != 'Z')
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .ok()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .is_some_and(|state| !state.is_empty() && !state.starts_with('Z'))
+    }
+    #[cfg(windows)]
+    {
+        calve_win_sec::process_running(pid)
+    }
+}
+
 /// The daemon log: `<data>/logs/daemon.log` (runtime directories are not for logs).
 fn daemon_log() -> Result<PathBuf> {
     Ok(calve_app::registry::default_data_root()?.join("logs/daemon.log"))
@@ -112,10 +142,13 @@ pub async fn serve(endpoint: &Path) -> Result<()> {
             calve_app::app::tick_projects();
         }
     };
-    tokio::select! {
+    let served = tokio::select! {
         served = serve => served.map_err(ipc_error),
         () = maintenance => Ok(()),
-    }
+    };
+    // Debug builds: holds the exiting daemon, its Projects still open, after its endpoint is gone.
+    calve_app::journal::pause("daemon.exit");
+    served
 }
 
 /// Returns the daemon's version report when a compatible daemon answers.
@@ -306,11 +339,13 @@ impl Client {
                     Err(error) => return Err(ipc_error(error)),
                 };
                 for _ in 0..200 {
-                    // Gone once nothing listens; other errors while it exits are waited out.
+                    // Gone once nothing listens and its process has exited (which releases
+                    // its Projects); other errors while it exits are waited out.
                     if calve_ipc::daemon_version(&endpoint)
                         .await
                         .is_err_and(|e| nothing_listens(&e))
                         && (cfg!(windows) || !endpoint.exists())
+                        && !process_running(pid)
                     {
                         return Ok(json!({"running":false,"stopped_pid":pid.to_string()}));
                     }
