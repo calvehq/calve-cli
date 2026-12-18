@@ -2,6 +2,27 @@
 
 All notable changes to Calve are documented here.
 
+## Unreleased
+
+### Security
+
+- Pin the OpenAEVC v0.1.2 runtime and SDK. Qualification and promotion enforce the runtime's fact ownership and size rules for stored and new results. The protocol, extension contract and data root schema retain their existing versions.
+- Align the bundled SQLite and Ed25519 dependencies with the pinned runtime to address [RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html) and [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html). Remove the RUSTSEC-2026-0459 exception from `deny.toml`.
+- Move `serde_json` to 1.0.157, the runtime's minimum, which also addresses [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html), [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) and [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html).
+- Move the extension sandbox's WebAssembly runtime `wasmi` from 2.0.0, which is yanked, to 2.0.3. [GHSA-qrr7-2g7f-r9rg](https://github.com/wasmi-labs/wasmi/security/advisories/GHSA-qrr7-2g7f-r9rg) affects only builds with `simd` and without `memory64`; Calve builds with `memory64` and without `simd`, so it was not affected.
+
+### Fixed
+
+- Check a staged product backup against the destination Project's identity and journal before replacing the live database.
+- Resolve a relative Project path or file in `clv project` commands against the directory `clv` runs in, also when `calved` runs the command. Before, `calved` resolved it against the directory of the command that started it. `clv project authority-export . <file>` could then write another Project's authority into that Project's directory, and `rename`, `unregister` or `relocate` could change another registered Project.
+- `clv project authority-import` checks the whole authority file against the Project's store before writing anything. Empty, malformed or mismatched keys and identities are refused, so the genuine file can be imported straight away. An invalid authority imported by Calve 0.1.0 is left in place and still fails closed; the relocation guide describes how to recover from it.
+- `clv daemon stop` and `clv daemon restart` stop a daemon of another Calve version, as the `DAEMON_INCOMPATIBLE` message advises, and `clv daemon status` reports it as running. Before, `stop` reported `running: false` while that daemon kept running, and `restart` failed. Requests to such a daemon are still refused.
+- `clv daemon stop` and `clv daemon restart` return only after the daemon process has exited. Before, `stop` could return while the exiting daemon still held a Project open, and a command run right after it failed with `STALE_VIEW` ("data root is in use by another runtime process").
+- `clv workspace add-project` accepts the registered Project's path, as its other Project arguments do. Before, a path failed with `INTERNAL` ("FOREIGN KEY constraint failed").
+- `clv recover inspect` reports continuity as not checked when this machine's Project authority cannot be read, and reports the rest, instead of failing. Opening a Project names the authority file it cannot read.
+- Correct the `clv recover inspect --json` schema (`docs/reference/json/v1/recover.inspect.json`). It was inferred from healthy Projects and did not describe every response Calve 0.1.0 already emits: a new Project (`projection_lag: null`, a writer lock with no previous owner), an unreadable `project.toml` (`identity: null`), a missing or unreadable product database, a runtime store in use or unavailable, and non-`ok` continuity without `report`. The schema now requires each field in the states that carry it. The JSON API stays v1; consumers must handle these nullable and state-dependent fields. `json-schemas` enforces the `const`, `if`/`then`/`else` and `allOf` keywords this uses.
+- Include the runtime's evidence refusal in failed promotion diagnostics. The console describes promotion preflight as recorded checks.
+
 ## 0.1.0 (2026-11-18)
 
 ### Added

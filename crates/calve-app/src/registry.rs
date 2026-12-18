@@ -457,9 +457,10 @@ impl Registry {
 
     pub fn add_project(&mut self, workspace: &str, project_id: &str) -> Result<WorkspaceView> {
         let (workspace_id, _, _) = self.workspace_row(workspace)?;
-        self.project(project_id)?;
+        // The argument may be a registered path; membership is by ID.
+        let project_id = self.project(project_id)?.project_id;
         let tx = self.db.transaction()?;
-        Self::add_membership(&tx, &workspace_id, project_id)?;
+        Self::add_membership(&tx, &workspace_id, &project_id)?;
         tx.commit()?;
         self.show(&workspace_id)
     }

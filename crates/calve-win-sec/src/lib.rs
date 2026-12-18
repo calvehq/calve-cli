@@ -13,9 +13,28 @@ mod imp {
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
 
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
     use windows_sys::Win32::Storage::FileSystem::{
         GetDiskFreeSpaceExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
     };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+
+    /// Whether process `pid` has not exited yet. False when it cannot be opened (gone, or no such
+    /// process), so a caller waiting for it never waits on what it cannot observe.
+    pub fn process_running(pid: u32) -> bool {
+        // SAFETY: plain values in; the returned handle is checked and closed below.
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
+        // SAFETY: `handle` is a valid process handle opened above with SYNCHRONIZE.
+        let running = unsafe { WaitForSingleObject(handle, 0) } == WAIT_TIMEOUT;
+        // SAFETY: `handle` is owned here and not used after this call.
+        unsafe { CloseHandle(handle) };
+        running
+    }
 
     fn wide(p: &OsStr) -> Vec<u16> {
         p.encode_wide().chain(Some(0)).collect()

@@ -1,4 +1,4 @@
- Calve  project: openaevc  workspace: main  Inbox   ● healthy                                                                       v0.1.0  ^P Commands  ? Help
+ Calve  project: openaevc  workspace: main  Inbox   ● healthy                                                                       v0.1.1  ^P Commands  ? Help
 ┌ Navigation ────────┐┌ Inbox ────────────────────────────────────────────────────────────────────────────────────┐┌ Inspector ────────────────────────────────┐
 │ PROJECT            ││Severity    Type               Message                                              Age    ││Execution                                  │
 │  Overview        5 ││× danger    Execution          Execution FAILED                                     1m     ││execution:exe_agqykfiyxv5qrdbj22sfes5ou4:FA│

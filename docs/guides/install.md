@@ -2,7 +2,7 @@
 
 Calve ships two binaries, `clv` (the command-line interface) and `calved` (the daemon), and no extensions. Extensions come from a signed catalog.
 
-> Releases: <https://github.com/calvehq/calve-cli/releases>. The latest is v0.1.0.
+The latest published version is [Calve v0.1.0](https://github.com/calvehq/calve-cli/releases/tag/v0.1.0). This checkout builds the v0.1.1 candidate.
 
 ## From a release archive
 
@@ -28,7 +28,15 @@ cargo build --workspace --locked --release     # Rust 1.95; toolchain pinned in 
 export PATH="$PWD/target/release:$PATH"
 ```
 
-OpenAEVC v0.1.0 comes from its public tag over HTTPS, so no key or token is needed.
+OpenAEVC v0.1.2 comes from its public tag over HTTPS, so no key or token is needed.
+
+### Upgrade an existing installation
+
+Stop the old daemon with `clv daemon stop` before replacing the binaries. Back up your Project and its machine data directory after the daemon and other Calve processes have stopped. The Project contains the runtime and product databases, and the machine data directory holds Project authority, catalog trust state and Workspace registrations. Keep both copies private.
+
+Replace `clv` and `calved` together. If a daemon of the other version is still running, every request through it fails with `DAEMON_INCOMPATIBLE` and nothing changes; stop it and let the new `calved` start. Run `clv version` and then `clv doctor` in the Project. Use [recovery inspection](../reference/cli.md#clv-recover) if either reports a problem. See the [compatibility guide](../compatibility/openaevc.md) for changes to qualification.
+
+Going back to Calve 0.1.0 reintroduces the security issues this release fixes, so it is not a supported rollback. To recover from a failed upgrade, restore the backup you made before upgrading.
 
 ## Add a catalog
 

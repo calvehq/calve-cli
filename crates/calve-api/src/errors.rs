@@ -194,4 +194,57 @@ mod tests {
             "OPENAEVC_OPERATION_REJECTED"
         );
     }
+
+    /// M4.3: every error code of the pinned OpenAEVC tag has one product code and exit status.
+    /// Denied, unavailable or damaged state, rejected input or results and incompatibility stay
+    /// distinct; the original code and its retryability travel in the error detail.
+    #[test]
+    fn every_openaevc_code_has_a_pinned_product_classification() {
+        use openaevc::protocol::ErrorCode;
+        let expected = |code: &str| match code {
+            "INVALID_ARGUMENT" => ("INVALID_ARGUMENT", exit::USAGE),
+            "NOT_FOUND" => ("NOT_FOUND", exit::NOT_FOUND),
+            "ALREADY_EXISTS" => ("ALREADY_EXISTS", exit::CONFLICT),
+            "UNAUTHORIZED" | "FORBIDDEN" | "CAPABILITY_EXPIRED" | "CAPABILITY_REVOKED" => {
+                ("CAPABILITY_DENIED", exit::DENIED)
+            }
+            "STALE_GENERATION" | "CONFLICT" => ("STALE_VIEW", exit::CONFLICT),
+            "PROTOCOL_VERSION_UNSUPPORTED" => ("OPENAEVC_INCOMPATIBLE", exit::INCOMPATIBLE),
+            "EXTENSION_INCOMPATIBLE" => ("EXTENSION_INCOMPATIBLE", exit::INCOMPATIBLE),
+            "STORAGE_INTEGRITY_ERROR" | "RECOVERY_REQUIRED" => {
+                ("RECOVERY_REQUIRED", exit::RECOVERY)
+            }
+            "INTERNAL" => ("INTERNAL", exit::GENERAL),
+            // Rejected requests, results and lifecycle moves; DIGEST_MISMATCH and
+            // CANONICAL_ENCODING_ERROR here are submitted bytes, as damaged stored objects
+            // arrive as STORAGE_INTEGRITY_ERROR.
+            "REPLAY_DETECTED"
+            | "INVALID_TRANSITION"
+            | "IMMUTABLE_OBJECT"
+            | "QUARANTINED"
+            | "DEPENDENCY_CYCLE"
+            | "DEPENDENCY_MISSING"
+            | "EXECUTION_NOT_READY"
+            | "EXECUTION_LOST"
+            | "EXTENSION_FAILED"
+            | "EVIDENCE_INVALID"
+            | "VERIFICATION_FAILED"
+            | "POLICY_DENIED"
+            | "NOT_QUALIFIED"
+            | "COMPOSITION_INVALID"
+            | "DIGEST_MISMATCH"
+            | "CANONICAL_ENCODING_ERROR" => ("OPENAEVC_OPERATION_REJECTED", exit::REJECTED),
+            other => panic!("OpenAEVC code {other} has no pinned classification"),
+        };
+        for code in ErrorCode::ALL {
+            let upstream = code.as_str();
+            let (product, status) = expected(upstream);
+            assert_eq!(openaevc_code(upstream), product, "{upstream}");
+            assert!(is_code(product), "{product} is not a product code");
+            assert_eq!(exit_code(product), status, "{upstream} -> {product}");
+            if matches!(upstream, "STORAGE_INTEGRITY_ERROR" | "RECOVERY_REQUIRED") {
+                assert!(!code.retryable(), "{upstream} must never invite a retry");
+            }
+        }
+    }
 }

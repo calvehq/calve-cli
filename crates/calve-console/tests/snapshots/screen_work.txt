@@ -1,4 +1,4 @@
- Calve  project: openaevc  workspace: main  Work   ● healthy                                                                        v0.1.0  ^P Commands  ? Help
+ Calve  project: openaevc  workspace: main  Work   ● healthy                                                                        v0.1.1  ^P Commands  ? Help
 ┌ Navigation ────────┐┌ Work ─────────────────────────────────────────────────────────────────────────────────────┐┌ Inspector ────────────────────────────────┐
 │ PROJECT            ││HTTP conformance  1/4 · ! BLOCKED ─────────────────────────────────────────────────────────││Write transport spec                       │
 │  Overview        5 ││Task                                        Actor        Priority  State          Updated  ││tsk_01a18514-fea6-721f-b733-ea21d52bdd7c   │

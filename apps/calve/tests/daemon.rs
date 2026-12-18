@@ -336,3 +336,232 @@ fn daemon_start_is_the_first_command_on_a_fresh_machine() {
     assert_eq!(mode & 0o777, 0o700);
     assert!(cli(&data, &["daemon", "stop"]).status.success());
 }
+
+/// F-17: `daemon stop` returns only after the daemon process has exited, so a direct command run
+/// right after it finds the Projects the daemon had open released. The pause holds the exiting
+/// daemon after its socket is gone; before the fix the direct command then failed every time.
+#[test]
+fn a_direct_command_right_after_stop_finds_the_project_released() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let project = temp.path().join("project");
+    let p = project.to_str().unwrap();
+    let ok = |out: std::process::Output| {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    ok(cli(&data, &["--json", "--direct", "init", p]));
+    ok(Command::new(env!("CARGO_BIN_EXE_clv"))
+        .isolated(&data, data.join("config"))
+        .env_remove("XDG_RUNTIME_DIR")
+        .env("CALVE_TEST_PAUSE", "daemon.exit=1500")
+        .args(["--json", "daemon", "start"])
+        .output()
+        .unwrap());
+    let _stop = Stop(&data);
+    // Served by the daemon, which now holds the Project open.
+    ok(cli(
+        &data,
+        &["--json", "--no-daemon-start", "--project", p, "status"],
+    ));
+    ok(cli(&data, &["--json", "daemon", "stop"]));
+    ok(cli(
+        &data,
+        &[
+            "--json",
+            "--direct",
+            "--project",
+            p,
+            "maintenance",
+            "verify-store",
+        ],
+    ));
+}
+
+/// Stops the daemon of a data root when dropped, so a failed assertion leaves none running.
+struct Stop<'a>(&'a Path);
+
+impl Drop for Stop<'_> {
+    fn drop(&mut self) {
+        let _ = cli(self.0, &["daemon", "stop"]);
+    }
+}
+
+/// The daemon keeps the working directory of the client that started it. A Project or file named
+/// by a relative path still means the one relative to the invoking client (M7 D-13): before the
+/// fix, `project authority-export . <file>` from Project B wrote Project A's authority into A, and
+/// `project rename .` renamed A.
+#[test]
+fn relative_project_and_file_paths_keep_the_clients_meaning_through_the_daemon() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let (a, b) = (temp.path().join("a"), temp.path().join("b"));
+    let run = |data: &Path, cwd: &Path, args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_clv"))
+            .isolated(data, data.join("config"))
+            .env_remove("XDG_RUNTIME_DIR")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{args:?}: {stderr}");
+        (
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+            stderr,
+        )
+    };
+    let via_daemon = |data: &Path, cwd: &Path, args: &[&str]| {
+        let (value, stderr) = run(
+            data,
+            cwd,
+            &[&["--json", "--verbose", "--no-daemon-start"], args].concat(),
+        );
+        assert!(stderr.contains("backend=daemon"), "{args:?}: {stderr}");
+        value
+    };
+    let id = |project: &Path| -> String {
+        let text = std::fs::read_to_string(project.join(".calve/project.toml")).unwrap();
+        text.parse::<toml::Table>().unwrap()["project_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    for (dir, name) in [(&a, "alpha"), (&b, "beta")] {
+        let p = dir.to_str().unwrap();
+        run(
+            &data,
+            temp.path(),
+            &["--json", "--direct", "init", p, "--name", name],
+        );
+    }
+    run(&data, &a, &["--json", "daemon", "start"]);
+    let _stop = Stop(&data);
+
+    via_daemon(
+        &data,
+        &b,
+        &["project", "authority-export", ".", "out.json", "--yes"],
+    );
+    assert!(
+        !a.join("out.json").exists(),
+        "written into the daemon's directory"
+    );
+    let bundle: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(b.join("out.json")).unwrap()).unwrap();
+    assert_eq!(bundle["project_id"], id(&b).as_str());
+    let mode = std::fs::metadata(b.join("out.json"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    via_daemon(&data, &b, &["project", "rename", ".", "renamed"]);
+    let shown = via_daemon(&data, &b, &["project", "show", "."]);
+    assert_eq!(shown["data"]["name"], "renamed", "{shown}");
+    let a_shown = via_daemon(&data, &b, &["project", "show", a.to_str().unwrap()]);
+    assert_eq!(a_shown["data"]["name"], "alpha", "{a_shown}");
+    // F-04: a Workspace takes a registered Project by its path, the client's path.
+    via_daemon(&data, &b, &["workspace", "create", "team"]);
+    let team = via_daemon(&data, &b, &["workspace", "add-project", "team", "."]);
+    let members: Vec<&str> = team["data"]["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["project_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(members, [id(&b).as_str()], "{team}");
+
+    // Another machine whose daemon started elsewhere: a relative import installs the authority
+    // for the copy the client is in.
+    let there = temp.path().join("there");
+    let (elsewhere, copy) = (temp.path().join("elsewhere"), temp.path().join("copy"));
+    std::fs::create_dir(&elsewhere).unwrap();
+    calve_testkit::copy_tree(&b, &copy);
+    std::fs::rename(copy.join("out.json"), copy.join("bundle.json")).unwrap();
+    run(&there, &elsewhere, &["--json", "daemon", "start"]);
+    let _stop_there = Stop(&there);
+    let imported = via_daemon(
+        &there,
+        &copy,
+        &["project", "authority-import", ".", "bundle.json"],
+    );
+    assert_eq!(
+        Path::new(imported["data"]["root"].as_str().unwrap()),
+        std::fs::canonicalize(&copy).unwrap(),
+        "{imported}"
+    );
+    via_daemon(&there, &copy, &["intent", "create", "after import"]);
+}
+
+/// D-14: only an endpoint where nothing listens means no daemon. Something answering with a
+/// broken handshake is reported as an error by `status` and `stop`, never as "not running";
+/// a stale socket with no listener is "not running".
+#[test]
+fn a_failed_handshake_is_not_read_as_no_daemon() {
+    let temp = tempfile::tempdir().unwrap();
+    let status = |data: &Path, endpoint: &Path, command: &str| {
+        cli(
+            data,
+            &[
+                "--endpoint",
+                endpoint.to_str().unwrap(),
+                "--json",
+                "daemon",
+                command,
+            ],
+        )
+    };
+    let socket_dir = |data: &Path| {
+        let dir = data.join("calve");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        dir.join("daemon.sock")
+    };
+
+    // A listener that reads the hello frame and answers with an invalid (empty) frame.
+    let data = temp.path().join("broken");
+    let endpoint = socket_dir(&data);
+    let listener = std::os::unix::net::UnixListener::bind(&endpoint).unwrap();
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut len = [0u8; 4];
+            if stream.read_exact(&mut len).is_ok() {
+                let mut body = vec![0u8; u32::from_be_bytes(len) as usize];
+                let _ = stream.read_exact(&mut body);
+                let _ = stream.write_all(&[0, 0, 0, 0]);
+            }
+        }
+    });
+    for command in ["status", "stop"] {
+        let out = status(&data, &endpoint, command);
+        assert!(
+            !out.status.success(),
+            "{command} read a broken handshake as no daemon: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(out.stdout.is_empty(), "{command}");
+    }
+
+    // A stale socket: the file remains, nothing listens.
+    let data = temp.path().join("stale");
+    let endpoint = socket_dir(&data);
+    drop(std::os::unix::net::UnixListener::bind(&endpoint).unwrap());
+    assert!(endpoint.exists());
+    for command in ["status", "stop"] {
+        let out = status(&data, &endpoint, command);
+        assert!(
+            out.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            calve_testkit::json_data(&out.stdout)["running"],
+            false,
+            "{command}"
+        );
+    }
+}

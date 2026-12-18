@@ -1,4 +1,4 @@
- Calve  project: openaevc  workspace: main  ChangePacks   ● healthy     v0.1.0  ^P Commands  ? Help
+ Calve  project: openaevc  workspace: main  ChangePacks   ● healthy     v0.1.1  ^P Commands  ? Help
 ┌ ChangePacks ───────────────────────────────────────────────┐┌ Inspector ─────────────────────────┐
 │                                                            ││Select an item to inspect it.       │
 │× Could not load ChangePacks                                ││                                    │
