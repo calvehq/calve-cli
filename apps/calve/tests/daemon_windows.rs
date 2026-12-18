@@ -179,11 +179,21 @@ fn daemon_start_with_piped_output_returns_while_the_daemon_runs() {
     assert_eq!(data(&status)["running"], true, "the daemon outlives start");
 }
 
+/// One machine's roots. Cargo's `[env]` sets `CALVE_TEST_DATA_ROOT` for every test process and
+/// debug builds prefer it to `%LOCALAPPDATA%`, so a test with two machines must set both.
+fn machine(data: &Path) -> [(&'static str, PathBuf); 3] {
+    [
+        ("LOCALAPPDATA", data.to_path_buf()),
+        ("CALVE_TEST_DATA_ROOT", data.join("Calve")),
+        ("CALVE_TEST_CONFIG_ROOT", data.join("config")),
+    ]
+}
+
 /// `calved.exe` started in `cwd`, as an earlier command would have left it.
 fn daemon_in(data: &Path, pipe: &str, cwd: &Path) -> Daemon {
     Daemon(
         Command::new(bin("calved.exe"))
-            .env("LOCALAPPDATA", data)
+            .envs(machine(data))
             .current_dir(cwd)
             .args(["--endpoint", pipe])
             .stdout(Stdio::null())
@@ -202,7 +212,7 @@ fn relative_paths_keep_the_clients_meaning_through_the_daemon() {
     let (a, b) = (temp.path().join("a"), temp.path().join("b"));
     let run = |data: &Path, cwd: &Path, args: &[&str]| -> (serde_json::Value, String) {
         let out = Command::new(bin("clv.exe"))
-            .env("LOCALAPPDATA", data)
+            .envs(machine(data))
             .current_dir(cwd)
             .args(args)
             .output()
