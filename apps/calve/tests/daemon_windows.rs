@@ -1,6 +1,7 @@
 //! Native Windows daemon IPC (§16.2): the named pipe accepts this user's client, a daemon from
 //! another image path is refused, a second daemon cannot take the pipe, and `daemon stop` uses
-//! the IPC shutdown frame. Cross-built binaries carry Linux paths in `CARGO_BIN_EXE_*`, so the
+//! the IPC shutdown frame. Relative paths keep the client's meaning through the daemon (D-13,
+//! F-04), and only an unserved pipe reads as no daemon (D-14). Cross-built binaries carry Linux paths in `CARGO_BIN_EXE_*`, so the
 //! runner points `CALVE_WIN_BIN` at the directory holding `clv.exe` and `calved.exe`.
 #![cfg(windows)]
 
@@ -176,4 +177,176 @@ fn daemon_start_with_piped_output_returns_while_the_daemon_runs() {
     );
     assert_eq!(data(&out)["running"], true);
     assert_eq!(data(&status)["running"], true, "the daemon outlives start");
+}
+
+/// `calved.exe` started in `cwd`, as an earlier command would have left it.
+fn daemon_in(data: &Path, pipe: &str, cwd: &Path) -> Daemon {
+    Daemon(
+        Command::new(bin("calved.exe"))
+            .env("LOCALAPPDATA", data)
+            .current_dir(cwd)
+            .args(["--endpoint", pipe])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    )
+}
+
+/// D-13 and F-04 on Windows: relative Project and file paths keep the client's meaning when
+/// `calved.exe` runs the command from another directory.
+#[test]
+fn relative_paths_keep_the_clients_meaning_through_the_daemon() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let (a, b) = (temp.path().join("a"), temp.path().join("b"));
+    let run = |data: &Path, cwd: &Path, args: &[&str]| -> (serde_json::Value, String) {
+        let out = Command::new(bin("clv.exe"))
+            .env("LOCALAPPDATA", data)
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{args:?}: {stderr}");
+        (serde_json::from_slice(&out.stdout).unwrap(), stderr)
+    };
+    let via_daemon = |data: &Path, pipe: &str, cwd: &Path, args: &[&str]| {
+        let (value, stderr) = run(
+            data,
+            cwd,
+            &[&["--endpoint", pipe, "--json", "--verbose"], args].concat(),
+        );
+        assert!(stderr.contains("backend=daemon"), "{args:?}: {stderr}");
+        value
+    };
+    let id = |project: &Path| -> String {
+        let text = std::fs::read_to_string(project.join(".calve/project.toml")).unwrap();
+        text.parse::<toml::Table>().unwrap()["project_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    for (dir, name) in [(&a, "alpha"), (&b, "beta")] {
+        let p = dir.to_str().unwrap();
+        run(
+            &data,
+            temp.path(),
+            &["--json", "--direct", "init", p, "--name", name],
+        );
+    }
+    let pipe = unique_pipe();
+    let _d = daemon_in(&data, &pipe, &a);
+    wait_running(&data, &pipe);
+
+    via_daemon(
+        &data,
+        &pipe,
+        &b,
+        &["project", "authority-export", ".", "out.json", "--yes"],
+    );
+    assert!(
+        !a.join("out.json").exists(),
+        "written into the daemon's directory"
+    );
+    let bundle: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(b.join("out.json")).unwrap()).unwrap();
+    assert_eq!(bundle["project_id"], id(&b).as_str());
+
+    via_daemon(&data, &pipe, &b, &["project", "rename", ".", "renamed"]);
+    let shown = via_daemon(&data, &pipe, &b, &["project", "show", "."]);
+    assert_eq!(shown["data"]["name"], "renamed", "{shown}");
+    let a_shown = via_daemon(&data, &pipe, &b, &["project", "show", a.to_str().unwrap()]);
+    assert_eq!(a_shown["data"]["name"], "alpha", "{a_shown}");
+    // F-04: a Workspace takes a registered Project by its path, the client's path.
+    via_daemon(&data, &pipe, &b, &["workspace", "create", "team"]);
+    let team = via_daemon(&data, &pipe, &b, &["workspace", "add-project", "team", "."]);
+    let members: Vec<&str> = team["data"]["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["project_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(members, [id(&b).as_str()], "{team}");
+
+    // Another machine whose daemon started elsewhere: a relative import installs the authority
+    // for the copy the client is in.
+    let there = temp.path().join("there");
+    let (elsewhere, copy) = (temp.path().join("elsewhere"), temp.path().join("copy"));
+    std::fs::create_dir(&elsewhere).unwrap();
+    calve_testkit::copy_tree(&b, &copy);
+    std::fs::rename(copy.join("out.json"), copy.join("bundle.json")).unwrap();
+    let pipe_there = unique_pipe();
+    let _d_there = daemon_in(&there, &pipe_there, &elsewhere);
+    wait_running(&there, &pipe_there);
+    let imported = via_daemon(
+        &there,
+        &pipe_there,
+        &copy,
+        &["project", "authority-import", ".", "bundle.json"],
+    );
+    assert_eq!(
+        std::fs::canonicalize(imported["data"]["root"].as_str().unwrap()).unwrap(),
+        std::fs::canonicalize(&copy).unwrap(),
+        "{imported}"
+    );
+    via_daemon(
+        &there,
+        &pipe_there,
+        &copy,
+        &["intent", "create", "after import"],
+    );
+}
+
+/// D-14 on Windows: only a pipe nobody serves means no daemon. A daemon this client refuses
+/// (another image path) is reported as an error by `status` and `stop`, never as "not running",
+/// and `stop` leaves it running.
+#[test]
+fn status_and_stop_read_only_an_unserved_pipe_as_no_daemon() {
+    let temp = tempfile::tempdir().unwrap();
+    let absent = unique_pipe();
+    for command in ["status", "stop"] {
+        let out = cli(temp.path(), &absent, &["daemon", command]);
+        assert!(
+            out.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(data(&out)["running"], false, "{command}");
+    }
+
+    let stale = temp.path().join("stale");
+    std::fs::create_dir_all(&stale).unwrap();
+    let copy = stale.join("calved.exe");
+    std::fs::copy(bin("calved.exe"), &copy).unwrap();
+    let pipe = unique_pipe();
+    let mut d = daemon(&copy, temp.path(), &pipe);
+    let mut listening = false;
+    for _ in 0..100 {
+        let out = cli(temp.path(), &pipe, &["version"]);
+        if String::from_utf8_lossy(&out.stderr).contains("DAEMON_INCOMPATIBLE") {
+            listening = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert!(listening, "client never reached the refused daemon");
+    for command in ["status", "stop"] {
+        let out = cli(temp.path(), &pipe, &["daemon", command]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success(),
+            "{command} read a refused daemon as no daemon: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(out.stdout.is_empty(), "{command}");
+        assert!(
+            stderr.contains("DAEMON_INCOMPATIBLE"),
+            "{command}: {stderr}"
+        );
+    }
+    assert!(
+        d.0.try_wait().unwrap().is_none(),
+        "stop ended a daemon it refused"
+    );
 }
