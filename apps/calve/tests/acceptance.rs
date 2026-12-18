@@ -587,7 +587,8 @@ fn authority_import_validates_the_bundle_before_writing() {
         "auditor.toml": genuine["identities"]["auditor.toml"],
     }));
     fs::write(&file, serde_json::to_vec(&ordered).unwrap()).unwrap();
-    let leftover = authority.join("identities/auditor.toml");
+    // Joined per component: `held` lists paths with the platform separator.
+    let leftover = authority.join("identities").join("auditor.toml");
     fs::create_dir_all(leftover.parent().unwrap()).unwrap();
     fs::write(&leftover, "left here by hand").unwrap();
     let failed = there.run(&["project", "authority-import", c, file.to_str().unwrap()]);
