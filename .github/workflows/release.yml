@@ -19,8 +19,8 @@ jobs:
         include:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
-          # GitHub retired its Intel macOS images; Apple Silicon builds both macOS targets (the
-          # Xcode toolchain targets either architecture; `dist` never runs what it builds).
+          # Apple Silicon builds both macOS targets (the Xcode toolchain targets either
+          # architecture; `dist` never runs what it builds). `verify` runs each natively.
           - { os: macos-latest, target: x86_64-apple-darwin }
           - { os: macos-latest, target: aarch64-apple-darwin }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
@@ -119,12 +119,19 @@ jobs:
           path: release/*
 
   verify:
-    # A clean install per OS from the release files alone, as a user would do it.
+    # Every target's archive, from the release files alone, on its own architecture: a clean
+    # install as a user would do it, then xtask qualify-package (bundled SQLite, the upgrade from
+    # the previous release's archive, the first-party extensions' native builds).
     needs: provenance
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -149,6 +156,37 @@ jobs:
           cosign verify-blob --bundle release/SHA256SUMS.sigstore.json \
             --certificate-identity "https://github.com/$REPO/.github/workflows/release.yml@$REF" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com release/SHA256SUMS
+      - name: Native host
+        shell: bash
+        run: |
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "${{ matrix.target }}"
+      - name: Previous release, verified
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_PUBKEY: ${{ vars.CALVE_RELEASE_PUBKEY }}
+        run: |
+          gh release download v0.1.0 --repo "$REPO" --dir previous
+          cargo run --locked -q -p xtask -- verify-release --dist previous --pubkey "$RELEASE_PUBKEY"
+          cosign verify-blob --bundle previous/SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/$REPO/.github/workflows/release.yml@refs/tags/v0.1.0" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com previous/SHA256SUMS
+      - name: Qualify the release archive natively
+        shell: bash
+        run: |
+          # The first-party catalog root; `catalog add` refuses it unless its digest is the pin.
+          curl -fsSL -o root.json https://calvehq.github.io/calve-extensions/metadata/1.root.json
+          cargo run --locked -q -p xtask -- qualify-package --dist release --previous previous \
+            --catalog-root root.json \
+            --catalog-root-digest 35eb235e04e8c5417a762193ed137cb83d0ffcd96a2773378298b220e4f96fe7 \
+            --report qualify-${{ matrix.target }}.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: qualify-${{ matrix.target }}
+          path: qualify-${{ matrix.target }}.json
+          if-no-files-found: ignore
 
   draft:
     needs: verify
