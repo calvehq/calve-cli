@@ -57,6 +57,66 @@ jobs:
         if: always() && runner.os == 'Linux'
         run: df -h . && du -sh target
 
+  package:
+    # Every release target built and run natively on its own architecture: the archive `dist`
+    # makes, its bundled SQLite, the upgrade from the previous release's archive for the same
+    # target, and the published first-party extensions' native builds (xtask qualify-package).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --target ${{ matrix.target }}
+          rustup default 1.95.0
+      - name: Native host
+        shell: bash
+        run: |
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "${{ matrix.target }}"
+      - name: Archive
+        shell: bash
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          cargo run --locked -p xtask -- dist --target ${{ matrix.target }}
+          cargo run --locked -q -p xtask -- sums --dist target/dist
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+      - name: Previous release, verified
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_PUBKEY: ${{ vars.CALVE_RELEASE_PUBKEY }}
+        run: |
+          gh release download v0.1.0 --repo "$REPO" --dir previous
+          cargo run --locked -q -p xtask -- verify-release --dist previous --pubkey "$RELEASE_PUBKEY"
+          cosign verify-blob --bundle previous/SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/$REPO/.github/workflows/release.yml@refs/tags/v0.1.0" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com previous/SHA256SUMS
+      - name: Qualify the archive natively
+        shell: bash
+        run: |
+          # The first-party catalog root; `catalog add` refuses it unless its digest is the pin.
+          curl -fsSL -o root.json https://calvehq.github.io/calve-extensions/metadata/1.root.json
+          cargo run --locked -q -p xtask -- qualify-package --dist target/dist --previous previous \
+            --catalog-root root.json \
+            --catalog-root-digest 35eb235e04e8c5417a762193ed137cb83d0ffcd96a2773378298b220e4f96fe7 \
+            --report qualify-${{ matrix.target }}.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: qualify-${{ matrix.target }}
+          path: qualify-${{ matrix.target }}.json
+          if-no-files-found: ignore
+
   surface:
     # The JSON schemas and acceptance scenarios that need no first-party catalog, on the
     # toolchain's reference platform, with worker confinement required (see the rust job).
