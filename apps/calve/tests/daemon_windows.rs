@@ -207,9 +207,27 @@ fn daemon_in(data: &Path, pipe: &str, cwd: &Path) -> Daemon {
 /// `calved.exe` runs the command from another directory.
 #[test]
 fn relative_paths_keep_the_clients_meaning_through_the_daemon() {
+    relative_paths_through_the_daemon(["data", "a", "b", "there", "elsewhere", "copy"]);
+}
+
+/// The same through directories whose names hold spaces and non-ASCII characters: the
+/// client resolves them, and the daemon, running elsewhere, uses them as given.
+#[test]
+fn paths_with_spaces_and_unicode_keep_their_meaning_through_the_daemon() {
+    relative_paths_through_the_daemon([
+        "dåta ✓",
+        "Prøjekt a",
+        "Prøjekt b 日本",
+        "thére",
+        "else where",
+        "cöpy ✓",
+    ]);
+}
+
+fn relative_paths_through_the_daemon([data, a, b, there, elsewhere, copy]: [&str; 6]) {
     let temp = tempfile::tempdir().unwrap();
-    let data = temp.path().join("data");
-    let (a, b) = (temp.path().join("a"), temp.path().join("b"));
+    let data = temp.path().join(data);
+    let (a, b) = (temp.path().join(a), temp.path().join(b));
     let run = |data: &Path, cwd: &Path, args: &[&str]| -> (serde_json::Value, String) {
         let out = Command::new(bin("clv.exe"))
             .envs(machine(data))
@@ -281,8 +299,8 @@ fn relative_paths_keep_the_clients_meaning_through_the_daemon() {
 
     // Another machine whose daemon started elsewhere: a relative import installs the authority
     // for the copy the client is in.
-    let there = temp.path().join("there");
-    let (elsewhere, copy) = (temp.path().join("elsewhere"), temp.path().join("copy"));
+    let there = temp.path().join(there);
+    let (elsewhere, copy) = (temp.path().join(elsewhere), temp.path().join(copy));
     std::fs::create_dir(&elsewhere).unwrap();
     calve_testkit::copy_tree(&b, &copy);
     std::fs::rename(copy.join("out.json"), copy.join("bundle.json")).unwrap();
