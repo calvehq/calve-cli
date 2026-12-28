@@ -3,7 +3,8 @@
 //! JSON-escaped, percent-encoded and as hex, then fails. Afterwards no encoded form of the secret
 //! exists in any CLI output, error, log, product or OpenAEVC store file, journal or diagnostics
 //! bundle. The documented residual — a secret split across stdout and stderr — is asserted too.
-#![cfg(unix)]
+//! Every assertion runs on Unix and Windows; the owner-only checks of the content sinks are mode
+//! bits on Unix and the DACL on Windows (user and SYSTEM only, `calve_win_sec`).
 
 use calve_testkit::Isolated;
 use std::fs;
@@ -87,12 +88,71 @@ e.write(t[10:] + b" tail\n"); e.flush()
 sys.exit(4)
 "#;
 
+/// The interpreter for the leaking worker: `python3` on Unix; Windows installs name it
+/// `python` (a `python3` there may be the Store alias, which does not run), so the first that
+/// runs is used.
+fn python() -> Option<&'static str> {
+    ["python3", "python"].into_iter().find(|p| {
+        Command::new(p)
+            .arg("-V")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    })
+}
+
+/// Windows counterpart of the Unix mode checks: every ACE of `path`'s DACL allows the user or
+/// SYSTEM, nobody else (`calve_win_sec::create_private_dir`); `protected`: a directory Calve made
+/// private itself, so nothing is inherited from above it.
+#[cfg(windows)]
+fn assert_owner_only(path: &Path, protected: bool) {
+    let script = format!(
+        "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; (Get-Acl -LiteralPath '{}').Sddl",
+        path.display().to_string().replace('\'', "''")
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{}: {text}", path.display());
+    let mut lines = text.lines().map(str::trim);
+    let (sid, sddl) = (lines.next().unwrap(), lines.next().unwrap());
+    // SDDL names the built-in Administrator (RID 500, which CI runners use) by its alias `LA`.
+    let user = |t: &str| t == sid || (sid.ends_with("-500") && t == "LA");
+    let dacl = &sddl[sddl.find("D:").unwrap_or_else(|| panic!("{sddl}")) + 2..];
+    let open = dacl.find('(').unwrap_or_else(|| panic!("no ACE: {sddl}"));
+    let close = dacl.rfind(')').unwrap();
+    if protected {
+        assert!(
+            dacl[..open].contains('P'),
+            "not protected: {} {sddl}",
+            path.display()
+        );
+    }
+    let aces: Vec<&str> = dacl[open + 1..close].split(")(").collect();
+    let trustee = |ace: &str| ace.rsplit(';').next().unwrap().to_owned();
+    assert!(
+        aces.iter().any(|a| user(&trustee(a))),
+        "{}: {sddl}",
+        path.display()
+    );
+    for ace in aces {
+        assert!(
+            ace.starts_with("A;") && (user(&trustee(ace)) || trustee(ace) == "SY"),
+            "{}: ACE {ace} in {sddl}",
+            path.display()
+        );
+    }
+}
+
 #[test]
 fn secrets_never_reach_any_sink() {
-    if Command::new("python3").arg("-V").output().is_err() {
+    let Some(python) = python() else {
+        // CI runners provide Python: there a missing interpreter is a failure, not a skip.
+        assert!(std::env::var_os("CI").is_none(), "python is required in CI");
         eprintln!("python3 not available; skipping");
         return;
-    }
+    };
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path();
     let root = data.join("project");
@@ -107,21 +167,22 @@ fn secrets_never_reach_any_sink() {
         &[&["--project", p][..], &calve_testkit::ENABLE_TOY[..]].concat(),
     )
     .1;
-    seen += &ok(
-        data,
-        &[
-            "provider",
-            "add",
-            "py",
-            "--kind",
-            "local-process",
-            "--executable",
-            "python3",
-            "--secret",
-            "TOKEN=env:CALVE_TEST_SECRET",
-        ],
-    )
-    .1;
+    let mut provider = vec![
+        "provider",
+        "add",
+        "py",
+        "--kind",
+        "local-process",
+        "--executable",
+        python,
+        "--secret",
+        "TOKEN=env:CALVE_TEST_SECRET",
+    ];
+    // Workers start with a cleared environment; Python on Windows needs `SYSTEMROOT`.
+    if cfg!(windows) {
+        provider.extend(["--env", "SYSTEMROOT"]);
+    }
+    seen += &ok(data, &provider).1;
     let (config, _) = ok(
         data,
         &["--project", p, "config", "edit-path", "--scope", "project"],
@@ -262,7 +323,6 @@ fn secrets_never_reach_any_sink() {
 /// recovery inspection and diagnostic bundles stay free of it.
 #[test]
 fn captured_content_stays_in_content_sinks_only() {
-    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path();
     let root = data.join("project");
@@ -387,8 +447,6 @@ fn captured_content_stays_in_content_sinks_only() {
     }
     assert!(diagnostic.is_empty(), "{diagnostic:?}");
     // The content sinks are owner-only.
-    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(&root.join(".calve")), 0o700);
     let conflicts = root.join(".calve/conflicts");
     let op = fs::read_dir(&conflicts)
         .unwrap()
@@ -396,17 +454,180 @@ fn captured_content_stays_in_content_sinks_only() {
         .unwrap()
         .unwrap()
         .path();
-    assert_eq!(mode(&op.join("f1")), 0o700);
-    for f in ["displaced", "ours", "meta.json"] {
-        assert_eq!(mode(&op.join("f1").join(f)), 0o600, "{f}");
-    }
     let run = root
         .join(".calve/run/materialize")
         .join(op.file_name().unwrap());
-    assert_eq!(mode(&run), 0o700);
-    assert_eq!(mode(&run.join("f1.backup")), 0o600);
     let backups = root.join(".calve/backups");
-    if backups.exists() {
-        assert_eq!(mode(&backups), 0o700);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&root.join(".calve")), 0o700);
+        assert_eq!(mode(&op.join("f1")), 0o700);
+        for f in ["displaced", "ours", "meta.json"] {
+            assert_eq!(mode(&op.join("f1").join(f)), 0o600, "{f}");
+        }
+        assert_eq!(mode(&run), 0o700);
+        assert_eq!(mode(&run.join("f1.backup")), 0o600);
+        if backups.exists() {
+            assert_eq!(mode(&backups), 0o700);
+        }
+    }
+    #[cfg(windows)]
+    {
+        assert_owner_only(&root.join(".calve"), true);
+        assert_owner_only(&op.join("f1"), true);
+        for f in ["displaced", "ours", "meta.json"] {
+            assert_owner_only(&op.join("f1").join(f), false);
+        }
+        assert_owner_only(&run, true);
+        assert_owner_only(&run.join("f1.backup"), false);
+        if backups.exists() {
+            assert_owner_only(&backups, true);
+        }
+    }
+}
+
+/// Authority material: the Project's signing keys and local identities live only under the
+/// machine data root, owner-only (mode bits on Unix, DACL on Windows), and no encoding of any
+/// seed reaches command output, errors, logs or a diagnostics bundle, failed commands included.
+#[test]
+fn authority_keys_are_owner_only_and_never_printed() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let root = data.join("project");
+    let p = root.to_str().unwrap();
+    let mut seen = ok(data, &["init", p]).1;
+    seen += &ok(
+        data,
+        &["--project", p, "authority", "identity-add", "reviewer"],
+    )
+    .1;
+    let authority = data.join("d/calve/authority");
+    let dirs: Vec<_> = fs::read_dir(&authority)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(dirs.len(), 1, "{dirs:?}");
+    let dir = dirs[0].clone();
+    let identity = dir.join("identities").join("reviewer.toml");
+    // Every seed: the integer arrays of keys.toml and the identity file.
+    let mut seeds: Vec<Vec<u8>> = vec![];
+    for file in [dir.join("keys.toml"), identity.clone()] {
+        let doc: toml::Table = toml::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        for (key, value) in doc {
+            if key.ends_with("seed") {
+                let bytes = value.as_array().unwrap_or_else(|| panic!("{key}"));
+                seeds.push(
+                    bytes
+                        .iter()
+                        .map(|b| b.as_integer().unwrap() as u8)
+                        .collect(),
+                );
+            }
+        }
+    }
+    assert!(
+        seeds.len() >= 3,
+        "root, admin and runtime seeds plus the identity's"
+    );
+    for args in [
+        &["--project", p, "status"][..],
+        &["--project", p, "authority", "principals"],
+        &["--project", p, "authority", "grants"],
+        &["--project", p, "authority", "identities"],
+        &["--project", p, "recover", "inspect"],
+        &["--project", p, "maintenance", "verify-store"],
+    ] {
+        seen += &ok(data, args).1;
+    }
+    // A refused command (the identity exists) and the human error path.
+    let (success, _, stdout, stderr) = calve(
+        data,
+        &["--project", p, "authority", "identity-add", "reviewer"],
+    );
+    assert!(!success, "{stdout}");
+    seen += &(stdout + &stderr);
+    let bundle = data.join("bundle");
+    seen += &ok(
+        data,
+        &[
+            "--project",
+            p,
+            "doctor",
+            "--bundle",
+            bundle.to_str().unwrap(),
+            "--yes",
+        ],
+    )
+    .1;
+    let mut found = vec![];
+    for seed in &seeds {
+        let mut forms: Vec<Vec<u8>> = calve_app::redact::patterns(seed)
+            .into_iter()
+            .filter(|f| f.len() >= 6)
+            .collect();
+        // As TOML or JSON would print it: decimal bytes.
+        let decimal: Vec<String> = seed.iter().take(8).map(u8::to_string).collect();
+        forms.push(decimal.join(", ").into_bytes());
+        forms.push(decimal.join(",").into_bytes());
+        let mut hits = |what: &str, bytes: &[u8]| {
+            for f in &forms {
+                if bytes.windows(f.len()).any(|w| w == f.as_slice()) {
+                    found.push(format!("{what}: {}", String::from_utf8_lossy(f)));
+                }
+            }
+        };
+        hits("CLI output", seen.as_bytes());
+        let mut files = vec![];
+        for d in [
+            bundle.clone(),
+            root.join(".calve"),
+            data.join("d/calve/logs"),
+            data.join("c"),
+        ] {
+            collect_files(&d, &mut files);
+        }
+        for f in files {
+            hits(&f.display().to_string(), &fs::read(&f).unwrap_or_default());
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "seed material leaked into:\n{}",
+        found.join("\n")
+    );
+    assert!(!root.join(".calve/keys.toml").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join("keys.toml")), 0o600);
+        assert_eq!(mode(&dir.join("identities")), 0o700);
+        assert_eq!(mode(&identity), 0o600);
+    }
+    #[cfg(windows)]
+    {
+        assert_owner_only(&authority, true);
+        assert_owner_only(&dir, true);
+        assert_owner_only(&dir.join("keys.toml"), false);
+        assert_owner_only(&dir.join("identities"), true);
+        assert_owner_only(&identity, false);
+    }
+}
+
+fn collect_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        let meta = fs::symlink_metadata(&p).unwrap();
+        if meta.is_dir() {
+            collect_files(&p, out);
+        } else if meta.is_file() {
+            out.push(p);
+        }
     }
 }
