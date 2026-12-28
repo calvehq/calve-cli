@@ -30,6 +30,10 @@ type DynResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 /// The SQLite release `libsqlite3-sys` 0.40.0 bundles (checked against the SBOM below, so a
 /// dependency change makes this check fail until it is updated deliberately).
 const SQLITE_VERSION: &str = "3.54.1";
+/// `SQLITE_SOURCE_ID` of that amalgamation (`libsqlite3-sys` 0.40.0 `sqlite3/sqlite3.h`): it
+/// names the exact source, wherever the linker puts the string.
+const SQLITE_SOURCE_ID: &str =
+    "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76";
 const LIBSQLITE3_SYS: &str = "0.40.0";
 const RUSQLITE: &str = "0.43.0";
 const FIRST_PARTY: &str = "https://calvehq.github.io/calve-extensions/";
@@ -86,18 +90,14 @@ fn unpack_host(dir: &Path, triple: &str, into: &Path) -> DynResult<PathBuf> {
 
 /// SEC-13 on the shipped executables.
 fn sqlite(dist: &Path, unpacked: &Path, triple: &str, exe: &str) -> DynResult<Value> {
-    // The C string `sqlite3_version`: the exact text, NUL-terminated, not part of a longer
-    // version or word.
+    // The C strings `sqlite3_version` (NUL-terminated; the byte before it depends on the
+    // linker's layout, so it is not checked) and the amalgamation's source id.
     let version = format!("{SQLITE_VERSION}\0");
     let mut checked = vec![];
     for name in ["clv", "calved"] {
         let bytes = fs::read(unpacked.join(format!("{name}{exe}")))?;
         let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
-        let exact = bytes.windows(version.len()).enumerate().any(|(i, w)| {
-            w == version.as_bytes()
-                && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'.'))
-        });
-        if !exact {
+        if !has(version.as_bytes()) || !has(SQLITE_SOURCE_ID.as_bytes()) {
             return Err(
                 format!("{name}{exe} lacks the SQLite {SQLITE_VERSION} version string").into(),
             );
@@ -147,6 +147,7 @@ fn sqlite(dist: &Path, unpacked: &Path, triple: &str, exe: &str) -> DynResult<Va
     }
     Ok(json!({
         "version": SQLITE_VERSION,
+        "source_id": SQLITE_SOURCE_ID,
         "executables": checked,
         "shared_library": false,
         "sbom": sbom_name,
@@ -595,7 +596,9 @@ fn first_party(m: &Machine, clv: &Path, inputs: &Inputs) -> DynResult<Value> {
             ],
         )?;
         let entry = installed["entrypoint"].as_str().ok_or("entrypoint")?;
-        let file = find(&m.work.join("data"), &format!("{binary}{exe}"))
+        // Under the machine's data directory, wherever the OS puts it (XDG, Application
+        // Support or LocalAppData); the unpacked Calve archives hold no extension binaries.
+        let file = find(&m.work, &format!("{binary}{exe}"))
             .ok_or_else(|| format!("{id}: installed native executable not found ({entry})"))?;
         let bytes = fs::read(&file)?;
         let native = installed["digests"]["native"]
