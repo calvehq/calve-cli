@@ -10,7 +10,7 @@ clv recover inspect
 
 This reads the Project without a runtime or migration. It reports the product database and store status, identity and continuity, backups, unfinished operations and leftovers. It works even when the Project will not open.
 
-`clv doctor` gives the wider view, and `clv doctor --bundle <file>` writes a redacted diagnostics bundle.
+`clv doctor` gives the wider view, and `clv doctor --bundle <dir> --yes` writes a redacted diagnostics bundle into a directory (without `--yes` it lists the files it would write).
 
 ## 2. See the plan
 
@@ -44,7 +44,7 @@ A conflicted materialization keeps both versions under `.calve/conflicts/<op>/`,
 clv recover apply --restore-backup <file> --yes
 ```
 
-The backup is verified by SHA-256 and an integrity check, and the current database is kept as `pre-restore`. Calve then reconciles against OpenAEVC, which is still the authority. Product state written after the backup was taken, such as Tasks, is lost. Accepted history is not, because it lives in OpenAEVC.
+The backup is verified by SHA-256 and an integrity check and checked against this Project's identity and OpenAEVC history, so a damaged backup or one from another Project is refused before the live database is replaced. The current database is kept as `pre-restore`. Calve then reconciles against OpenAEVC, which is still the authority. Product state written after the backup was taken, such as Tasks, is lost. Accepted history is not, because it lives in OpenAEVC.
 
 If no backup exists, `clv recover apply --rebuild-product --yes` creates an empty database and rebuilds what derives from OpenAEVC. Accepted history survives; product records do not.
 

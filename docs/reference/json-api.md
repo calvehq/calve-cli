@@ -5,7 +5,7 @@
 - Success, on stdout: `{"api_version":"1","command":"<command>","data":<value>}`. `data` validates against `json/v1/<command with dots>.json`.
 - Error, on stderr: `{"api_version":"1","command":"<command>","error":{"code","message","retryable","detail","exit_code"}}`; the exit status is `exit_code` ([exit codes](exit-codes.md)).
 
-Within v1 only additive optional fields appear. `cargo xtask json-schemas` runs the CLI end-to-end suites with `CALVE_JSON_RECORD` set, validates every recorded output against the committed schemas and fails on a non-additive change (a removed required field or a changed type) or on a command without a schema; `--write` adds schemas for new commands and new optional fields. A breaking change ships v2 schemas and `--json-api 1|2`, with the default on the oldest supported version until a documented deprecation.
+Within v1 only additive optional fields appear. `cargo run -p xtask -- json-schemas` runs the CLI end-to-end suites with `CALVE_JSON_RECORD` set, validates every recorded output against the committed schemas and fails on a non-additive change (a removed required field or a changed type) or on a command without a schema; `--write` adds schemas for new commands and new optional fields. A breaking change ships v2 schemas and `--json-api 1|2`, with the default on the oldest supported version until a documented deprecation.
 
 Inter-process wire types (daemon IPC, unchanged): `Response{api_version: 1, request_id, correlation_id?, outcome}` with `outcome` = `{"status":"ok","value":…}` or `{"status":"error","error":{…}}`. `CALVE_CORRELATION_ID` sets the request's correlation id; a confirmed resend of a destructive command is correlated with the first request.
 

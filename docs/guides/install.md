@@ -6,7 +6,7 @@ The latest published version is [Calve v0.1.0](https://github.com/calvehq/calve-
 
 ## From a release archive
 
-Each release has an archive per platform: `calve-<version>-<target>`, with its SBOM (`.cdx.json`), `SHA256SUMS`, attestations and a Sigstore bundle. Targets built by the release workflow are `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`. On macOS, materialization can create files but refuses to replace or delete them unless you pass `--allow-unsafe-fs`.
+Each release has an archive per platform: `calve-<version>-<target>`, with its SBOM (`.cdx.json`), `SHA256SUMS`, attestations and a Sigstore bundle. Targets built by the release workflow are `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`. Materialization replaces and deletes files when the filesystem has the rename primitives it needs: atomic exchange on Linux and on APFS (macOS); on Windows, two no-replace renames, so a replaced path is briefly absent. On a filesystem without atomic exchange or no-replace rename, such as HFS+, it can create files but refuses to replace or delete them unless you pass `--allow-unsafe-fs`.
 
 1. Download every file of the release into one directory. Verification checks them all, and needs the `.intoto.json` attestations.
 2. [Verify them](verify-a-release.md). Do this before you run anything.

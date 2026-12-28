@@ -15,7 +15,7 @@ Both packages are declared with `default-features = false`. Only `calve-app` ena
 
 `clv version` shows the build pin (`openaevc_tag`, `openaevc_revision`, `openaevc_crate_version`, protocol). `clv doctor` shows the pin and the protocol and extension-contract versions negotiated with the running OpenAEVC runtime; Calve stops before Project mutations if either range has no overlap. Calve uses the SDK's signed request envelopes and the runtime admission path and never reads or writes OpenAEVC tables.
 
-Qualification and promotion check the ownership and size of current extension facts, including historical results for the sealed candidate. A stored qualification is a record of the earlier decision. Promotion preflight shows recorded checks and does not run a fresh qualification. When OpenAEVC refuses a historical result with `EVIDENCE_INVALID`, recovery depends on the policy that needs it:
+Qualification and promotion check the ownership and size of current extension facts, including historical results for the sealed candidate. A stored qualification is a record of the earlier decision. Promotion preflight (`pack promote --preflight`) shows recorded checks and does not run a fresh qualification, so it can report `ready: true` for a pack whose stored results OpenAEVC now refuses; promotion itself then refuses with `EVIDENCE_INVALID`. When OpenAEVC refuses a historical result with `EVIDENCE_INVALID`, recovery depends on the policy that needs it:
 
 | Case | Recovery |
 |---|---|
