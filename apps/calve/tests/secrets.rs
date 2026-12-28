@@ -105,18 +105,11 @@ fn python() -> Option<&'static str> {
 /// private itself, so nothing is inherited from above it.
 #[cfg(windows)]
 fn assert_owner_only(path: &Path, protected: bool) {
-    let script = format!(
-        "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; (Get-Acl -LiteralPath '{}').Sddl",
-        path.display().to_string().replace('\'', "''")
-    );
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(out.status.success(), "{}: {text}", path.display());
-    let mut lines = text.lines().map(str::trim);
-    let (sid, sddl) = (lines.next().unwrap(), lines.next().unwrap());
+    // Read natively (calve-win-sec's own tests use the same calls), not through PowerShell.
+    let sid = calve_win_sec::user_sid().unwrap();
+    let sddl =
+        calve_win_sec::security_sddl(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let (sid, sddl) = (sid.as_str(), sddl.as_str());
     // SDDL names the built-in Administrator (RID 500, which CI runners use) by its alias `LA`.
     let user = |t: &str| t == sid || (sid.ends_with("-500") && t == "LA");
     let dacl = &sddl[sddl.find("D:").unwrap_or_else(|| panic!("{sddl}")) + 2..];

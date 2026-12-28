@@ -328,6 +328,7 @@ dependencies = [
  "calve-integration-contract",
  "calve-ipc",
  "calve-testkit",
+ "calve-win-sec",
  "clap",
  "jiff",
  "openaevc",
