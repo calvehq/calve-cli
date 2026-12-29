@@ -59,7 +59,7 @@ This document states what Calve defends, what it deliberately does not, and wher
 
 | Platform | Status |
 |---|---|
-Every release target is built by the release workflow, and CI runs its archive natively on its own architecture: a clean install, the bundled SQLite, the upgrade from the previous release's archive and the published first-party extensions (`xtask qualify-package`). The full test suites run on three of them.
+Every release target is built by the release workflow, and CI runs `xtask qualify-package` on its archive natively on its own architecture: the bundled SQLite, the upgrade from the previous release's archive and the published first-party extensions. The release workflow also installs each release archive cleanly from the release files (`verify-release --smoke`) before qualifying it on its own architecture. The full test suites run on three of them.
 
 | Target | Full test suites | Native archive checks |
 |---|---|---|
