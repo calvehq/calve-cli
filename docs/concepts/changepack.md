@@ -15,7 +15,7 @@ OPEN ──seal──> SEALED ──qualify──> QUALIFIED ──promote──
 
 **Generations.** Structural changes advance a pack's generation, and commands name the generation they expect. A stale generation is rejected, so a command cannot act on a pack that changed underneath it.
 
-**Two limits of OpenAEVC v0.1.0 shape how you use packs:**
+**Two limits of OpenAEVC v0.1.2 shape how you use packs:**
 
 - Only effects of the current generation can be promoted, and a reopen would keep a pack's effects. So `pack reopen` refuses a pack with effects (`REOPEN_UNSAFE`) and changes nothing. Continue with `supersede start`, which works from OPEN, SEALED or QUALIFIED and abandons the original last.
 - Any execution advances the generation. Calve refuses an execution on a pack that has effects, so run harnesses in a separate pack, or use `pack check` on the sealed candidate.

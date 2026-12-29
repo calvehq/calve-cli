@@ -1,10 +1,10 @@
 # Proposal: a versioned spawn-policy hook for OpenAEVC extensions
 
-Status: proposal for a future OpenAEVC release (not part of OpenAEVC v0.1.0, which Calve uses
+Status: proposal for a future OpenAEVC release (not part of OpenAEVC v0.1.2, which Calve uses
 unmodified). Owner: Calve. Related: ADR 0005 (trust tiers), ADR 0017 (process containment).
 
 ## Problem
-OpenAEVC v0.1.0 spawns a registered extension's program directly (F4): it clears the
+OpenAEVC v0.1.2 spawns a registered extension's program directly (F4): it clears the
 environment except `PATH`, re-hashes the artifact on every spawn and talks to it over stdio.
 The embedding application cannot add OS confinement around that spawn. Calve therefore classifies
 native extensions as **T2: elevated trust, not confined**, and requires an explicit, recorded
@@ -29,7 +29,7 @@ ExtensionLauncher v1
   as `clv __exec-confined`; Windows: AppContainer or a restricted token inside a Job Object;
   macOS: sandbox profile), and reports which policy fields it enforced.
 - The hook is versioned (`SpawnPolicy.version`); an unknown version fails closed.
-- Without a launcher, behaviour is exactly v0.1.0's.
+- Without a launcher, behaviour is exactly v0.1.2's.
 
 ## What Calve would do with it
 - Offer a T2-confined tier: native extensions run with read access to their install directory

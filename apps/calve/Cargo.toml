@@ -41,3 +41,6 @@ rusqlite.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 uuid.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+calve-win-sec.workspace = true

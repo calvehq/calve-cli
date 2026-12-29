@@ -135,11 +135,15 @@ async fn connect(endpoint: &Path) -> Result<tokio::net::windows::named_pipe::Nam
     };
     // The daemon beside this executable. Debug test runs (under CALVE_TEST_GUARD) may name it,
     // for test binaries that do not sit beside calved.exe; the pipe owner is verified either way.
-    let daemon = match std::env::var_os("CALVE_TEST_DAEMON_EXE") {
-        Some(exe) if cfg!(debug_assertions) && std::env::var_os("CALVE_TEST_GUARD").is_some() => {
-            std::path::PathBuf::from(exe)
-        }
-        _ => std::env::current_exe()?.with_file_name("calved.exe"),
+    // Compiled out of release builds: xtask dist refuses a binary that names a test hook.
+    #[cfg(debug_assertions)]
+    let test_daemon = std::env::var_os("CALVE_TEST_GUARD")
+        .and_then(|_| std::env::var_os("CALVE_TEST_DAEMON_EXE"));
+    #[cfg(not(debug_assertions))]
+    let test_daemon: Option<std::ffi::OsString> = None;
+    let daemon = match test_daemon {
+        Some(exe) => std::path::PathBuf::from(exe),
+        None => std::env::current_exe()?.with_file_name("calved.exe"),
     };
     calve_win_sec::verify_pipe_server(&client, &daemon).map_err(|e| {
         Error::Message(format!(
@@ -149,7 +153,10 @@ async fn connect(endpoint: &Path) -> Result<tokio::net::windows::named_pipe::Nam
     Ok(client)
 }
 
-async fn hello<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> Result<()> {
+/// The API handshake: refuses another API version and returns the daemon's product version and
+/// OpenAEVC revision. Requests also need the same product version ([`hello`]); stopping a daemon
+/// and naming it do not.
+async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> Result<(String, String)> {
     write_frame(
         stream,
         &Frame::Hello(Hello {
@@ -166,15 +173,6 @@ async fn hello<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> Result<()> 
             ));
         }
     };
-    // A release pins one OpenAEVC revision, so an older daemon is a different runtime too.
-    if ack.accepted && ack.product_version != env!("CARGO_PKG_VERSION") {
-        return Err(Error::Message(format!(
-            "DAEMON_INCOMPATIBLE: the daemon is Calve {} (OpenAEVC {}) and this client {}; run `clv daemon restart`",
-            ack.product_version,
-            ack.openaevc_revision,
-            env!("CARGO_PKG_VERSION")
-        )));
-    }
     if !ack.accepted || ack.api_version != app::API_VERSION {
         return Err(Error::Message(format!(
             "DAEMON_INCOMPATIBLE: {}",
@@ -182,7 +180,25 @@ async fn hello<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> Result<()> 
                 .unwrap_or_else(|| "incompatible daemon API".into())
         )));
     }
+    Ok((ack.product_version, ack.openaevc_revision))
+}
+
+async fn hello<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> Result<()> {
+    let (product, revision) = handshake(stream).await?;
+    // A release pins one OpenAEVC revision, so an older daemon is a different runtime too.
+    if product != env!("CARGO_PKG_VERSION") {
+        return Err(Error::Message(format!(
+            "DAEMON_INCOMPATIBLE: the daemon is Calve {product} (OpenAEVC {revision}) and this client {}; run `clv daemon restart`",
+            env!("CARGO_PKG_VERSION")
+        )));
+    }
     Ok(())
+}
+
+/// The running daemon's product version and OpenAEVC revision, whatever its version.
+pub async fn daemon_version(endpoint: &Path) -> Result<(String, String)> {
+    let mut stream = connect(endpoint).await?;
+    handshake(&mut stream).await
 }
 
 pub async fn request(endpoint: &Path, payload: Request) -> Result<Response> {
@@ -197,10 +213,11 @@ pub async fn request(endpoint: &Path, payload: Request) -> Result<Response> {
     }
 }
 
-/// Asks the daemon to stop (every platform; no signal or `kill`); returns its pid.
+/// Asks the daemon to stop (every platform; no signal or `kill`); returns its pid. A daemon of
+/// another Calve version is stopped too, so the matching one can replace it.
 pub async fn shutdown(endpoint: &Path) -> Result<u32> {
     let mut stream = connect(endpoint).await?;
-    hello(&mut stream).await?;
+    handshake(&mut stream).await?;
     write_frame(&mut stream, &Frame::Shutdown).await?;
     match read_frame(&mut stream).await? {
         Frame::ShutdownAck { pid } => Ok(pid),
@@ -586,6 +603,75 @@ mod admission_tests {
             Frame::Response(response) => Ok(*response),
             _ => Err(Error::Message("not a response".into())),
         }
+    }
+
+    /// M8-10/11: a daemon of another Calve version serves no request from this client, but it
+    /// can be stopped (the existing shutdown frame), so the matching daemon can replace it.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn another_versions_daemon_is_refused_but_can_be_stopped() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("calve-ipc-{}", uuid::Uuid::now_v7().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let endpoint = dir.join("d.sock");
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let info = ServerInfo {
+                    product_version: "0.0.0-other".into(),
+                    openaevc_revision: "other".into(),
+                };
+                let served = endpoint.clone();
+                let server = tokio::task::spawn_local(async move {
+                    serve(&served, info, |r: Request| async move {
+                        Response {
+                            api_version: app::API_VERSION,
+                            request_id: r.request_id,
+                            correlation_id: None,
+                            outcome: Outcome::Ok {
+                                value: serde_json::json!(1),
+                            },
+                        }
+                    })
+                    .await
+                });
+                let version = || {
+                    Request::local(
+                        RequestScope {
+                            project: None,
+                            workspace: None,
+                            config_file: None,
+                            actor: None,
+                        },
+                        Action::Version,
+                    )
+                };
+                let started = tokio::time::Instant::now();
+                let refused = loop {
+                    match request(&endpoint, version()).await {
+                        Err(Error::Io(e)) => {
+                            assert!(
+                                started.elapsed() < Duration::from_secs(20),
+                                "no daemon: {e}"
+                            );
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                        }
+                        other => break other,
+                    }
+                };
+                let refused = refused.expect_err("a request to another version is refused");
+                assert!(
+                    refused.to_string().contains("DAEMON_INCOMPATIBLE")
+                        && refused.to_string().contains("0.0.0-other"),
+                    "{refused}"
+                );
+                assert_eq!(shutdown(&endpoint).await.unwrap(), std::process::id());
+                server.await.unwrap().unwrap();
+                assert!(!endpoint.exists(), "the stopped daemon removed its socket");
+            })
+            .await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The daemon serves at most `SLOTS` connections: a further one waits, a closing one frees a

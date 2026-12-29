@@ -32,11 +32,21 @@ pub struct Client {
 /// The daemon socket (§12.2): in the platform runtime directory when there is one
 /// (`$XDG_RUNTIME_DIR/calve/<data root digest>/daemon.sock`, so each data root has its own
 /// daemon), otherwise in the data directory. The pid file sits beside the socket.
+/// When that path is too long for a socket (a deep data root), it is `daemon/daemon.sock` in the
+/// owner-only per-user socket directory ([`calve_app::paths::socket_dir`]).
 ///
 /// On Windows it is a named pipe per user and data root (§16.2): `\\.\pipe\calve-<digest>`.
 #[cfg(not(windows))]
 pub fn default_endpoint() -> Result<PathBuf> {
-    Ok(calve_app::registry::runtime_dir()?.join("daemon.sock"))
+    let endpoint = calve_app::registry::runtime_dir()?.join("daemon.sock");
+    // `sun_path` holds 104 bytes on macOS (108 on Linux), NUL included.
+    if endpoint.as_os_str().len() < 104 {
+        return Ok(endpoint);
+    }
+    // Its own subdirectory: the supervisor sweep removes stale `*.sock` files in socket_dir.
+    Ok(calve_app::paths::socket_dir()?
+        .join("daemon")
+        .join("daemon.sock"))
 }
 
 #[cfg(windows)]
@@ -52,6 +62,43 @@ pub fn default_endpoint() -> Result<PathBuf> {
 /// opens it and takes an instance); connecting reports `NotFound` instead.
 fn endpoint_present(endpoint: &Path) -> bool {
     cfg!(windows) || endpoint.exists()
+}
+
+/// Nothing listens at the endpoint (no socket or pipe, or a stale socket). Only this means no
+/// daemon; an authentication, handshake or protocol failure is reported, never read as absence.
+fn nothing_listens(error: &calve_ipc::Error) -> bool {
+    matches!(error, calve_ipc::Error::Io(e)
+        if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused))
+}
+
+/// Whether process `pid` has not exited. A daemon's Projects keep their OpenAEVC runtime and
+/// writer locks open until its process exits, after its endpoint is gone (F-17). A zombie has
+/// exited and closed its files.
+fn process_running(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        // `/proc/<pid>/stat`: the state follows the parenthesized command name.
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| {
+                let rest = &stat[stat.rfind(')')? + 1..];
+                rest.trim_start().chars().next()
+            })
+            .is_some_and(|state| state != 'Z')
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .ok()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .is_some_and(|state| !state.is_empty() && !state.starts_with('Z'))
+    }
+    #[cfg(windows)]
+    {
+        calve_win_sec::process_running(pid)
+    }
 }
 
 /// The daemon log: `<data>/logs/daemon.log` (runtime directories are not for logs).
@@ -95,10 +142,13 @@ pub async fn serve(endpoint: &Path) -> Result<()> {
             calve_app::app::tick_projects();
         }
     };
-    tokio::select! {
+    let served = tokio::select! {
         served = serve => served.map_err(ipc_error),
         () = maintenance => Ok(()),
-    }
+    };
+    // Debug builds: holds the exiting daemon, its Projects still open, after its endpoint is gone.
+    calve_app::journal::pause("daemon.exit");
+    served
 }
 
 /// Returns the daemon's version report when a compatible daemon answers.
@@ -219,13 +269,23 @@ impl Client {
             }
             DaemonCommand::Status => Ok(match daemon_alive(&endpoint).await {
                 Some(version) => json!({"running":true,"endpoint":endpoint,"version":version}),
-                None => json!({"running":false,"endpoint":endpoint}),
+                // Another Calve version: running, but it serves no request from this client.
+                None => match calve_ipc::daemon_version(&endpoint).await {
+                    Ok((calve, revision)) => json!({"running":true,"endpoint":endpoint,
+                        "version":{"calve":calve,"openaevc_revision":revision}}),
+                    Err(error) if nothing_listens(&error) => {
+                        json!({"running":false,"endpoint":endpoint})
+                    }
+                    Err(error) => return Err(ipc_error(error)),
+                },
             }),
             DaemonCommand::Start => {
                 if let Some(version) = daemon_alive(&endpoint).await {
                     return Ok(json!({"running":true,"already_running":true,"version":version}));
                 }
                 let log_path = daemon_log()?;
+                // Owner-only first: calved refuses a socket in a data root others can enter.
+                calve_app::journal::private_dir(&calve_app::registry::default_data_root()?)?;
                 if let Some(parent) = log_path.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
@@ -271,13 +331,21 @@ impl Client {
                 ))
             }
             DaemonCommand::Stop => {
-                if daemon_alive(&endpoint).await.is_none() {
-                    return Ok(json!({"running":false}));
-                }
-                let pid = calve_ipc::shutdown(&endpoint).await.map_err(ipc_error)?;
+                // Nothing to stop only when nothing listens (as `send` decides); a daemon of
+                // another version is stopped too, never reported as stopped while it runs.
+                let pid = match calve_ipc::shutdown(&endpoint).await {
+                    Ok(pid) => pid,
+                    Err(error) if nothing_listens(&error) => return Ok(json!({"running":false})),
+                    Err(error) => return Err(ipc_error(error)),
+                };
                 for _ in 0..200 {
-                    if daemon_alive(&endpoint).await.is_none()
+                    // Gone once nothing listens and its process has exited (which releases
+                    // its Projects); other errors while it exits are waited out.
+                    if calve_ipc::daemon_version(&endpoint)
+                        .await
+                        .is_err_and(|e| nothing_listens(&e))
                         && (cfg!(windows) || !endpoint.exists())
+                        && !process_running(pid)
                     {
                         return Ok(json!({"running":false,"stopped_pid":pid.to_string()}));
                     }

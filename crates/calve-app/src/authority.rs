@@ -207,19 +207,38 @@ pub(crate) fn import(root: &Path, file: &Path) -> Result<Value> {
     let keys = bundle["keys"]
         .as_str()
         .ok_or_else(|| invalid("authority file has no keys"))?;
-    let target = identities_dir(id)?;
+    let mut identities = Vec::new();
     for (name, text) in bundle["identities"].as_object().into_iter().flatten() {
         if name.contains(['/', '\\']) || name.starts_with('.') {
             return Err(invalid("authority file has an invalid identity name"));
         }
-        crate::write_private(
-            &target.join(name),
-            text.as_str()
-                .ok_or_else(|| invalid("authority file has an invalid identity"))?,
-        )?;
+        let text = text
+            .as_str()
+            .ok_or_else(|| invalid("authority file has an invalid identity"))?;
+        identities.push((name.as_str(), text));
     }
-    write_keys(id, keys)?;
-    bind(id, root)?;
+    // D-12: the whole bundle is checked against the Project before anything is written.
+    crate::check_authority_bundle(&root.join(".calve"), &identity, keys, &identities)?;
+    let mut written = Vec::new();
+    let persisted = (|| {
+        let target = identities_dir(id)?;
+        for (name, text) in &identities {
+            let path = target.join(name);
+            crate::write_private(&path, text)?;
+            written.push(path);
+        }
+        let path = keys_path(id)?;
+        write_keys(id, keys)?;
+        written.push(path);
+        bind(id, root)
+    })();
+    if let Err(error) = persisted {
+        // Only files this import created; anything held before is left as it was.
+        for path in written {
+            let _ = fs::remove_file(path);
+        }
+        return Err(error);
+    }
     Ok(json!({"project_id": id, "root": fs::canonicalize(root)?}))
 }
 

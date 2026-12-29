@@ -22,7 +22,7 @@ This checks every file against `SHA256SUMS`, every attestation against the key, 
 
 This needs a Rust toolchain and compiles the source, so run it on a machine where that is acceptable. Any DSSE and in-toto verifier can do the same check without building.
 
-The public key is published with the release notes, so compare it with a copy you got elsewhere, such as the repository at an earlier tag.
+The public key is published with the release notes, so compare it with a copy you got elsewhere, such as an earlier release's notes.
 
 ## 3. Keyless signature and provenance
 
@@ -35,6 +35,8 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json \
   SHA256SUMS
 gh attestation verify <archive> --repo calvehq/calve-cli
 ```
+
+`gh attestation` needs a recent GitHub CLI; older versions report `unknown command "attestation"`.
 
 ## Rebuild it yourself
 

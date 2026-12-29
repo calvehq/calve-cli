@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 mod acceptance;
 mod json_schemas;
 mod openaevc_rules;
+mod qualify;
 mod release;
 
 use calve_app::compatibility::{OPENAEVC_REVISION, OPENAEVC_TAG};
@@ -23,6 +24,7 @@ const USAGE: &str = "usage: cargo run --bin xtask -- check-architecture
        cargo run --bin xtask -- release-key --out <dir>
        cargo run --bin xtask -- attest --dist <dir> --key <release.key>
        cargo run --bin xtask -- verify-release --dist <dir> --pubkey <hex> [--smoke]
+       cargo run --bin xtask -- qualify-package --dist <dir> --previous <dir> --catalog-root <root.json> --catalog-root-digest <hex> [--report <out.json>]
        cargo run --bin xtask -- acceptance --scenario <A..P|all|local> [--report <out.json>]";
 
 fn main() {
@@ -54,6 +56,23 @@ fn main() {
             (Some(d), Some(k)) => {
                 verify_release(Path::new(&d), &k, args.iter().any(|a| a == "--smoke"))
             }
+            _ => Err(USAGE.into()),
+        },
+        Some("qualify-package") => match (
+            flag(&args, "--dist"),
+            flag(&args, "--previous"),
+            flag(&args, "--catalog-root"),
+            flag(&args, "--catalog-root-digest"),
+        ) {
+            (Some(dist), Some(previous), Some(root), Some(digest)) => qualify::run(
+                &qualify::Inputs {
+                    dist: Path::new(&dist),
+                    previous: Path::new(&previous),
+                    catalog_root: Path::new(&root),
+                    catalog_root_digest: &digest,
+                },
+                flag(&args, "--report").as_deref().map(Path::new),
+            ),
             _ => Err(USAGE.into()),
         },
         Some("acceptance") => match flag(&args, "--scenario") {

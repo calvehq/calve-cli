@@ -7,6 +7,26 @@ use std::path::Path;
 
 use calve_app::{Error, Project};
 
+#[test]
+fn bundled_sqlite_has_the_wal_fix_and_checked_unsigned_bindings() {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    let version: String = db
+        .query_row("SELECT sqlite_version()", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, "3.54.1");
+    let max = i64::MAX as u64;
+    let round_trip: u64 = db.query_row("SELECT ?1", [max], |row| row.get(0)).unwrap();
+    assert_eq!(round_trip, max);
+    assert!(matches!(
+        db.query_row("SELECT ?1", [max + 1], |row| row.get::<_, u64>(0)),
+        Err(rusqlite::Error::ToSqlConversionFailure(_))
+    ));
+    assert!(matches!(
+        db.query_row("SELECT -1", [], |row| row.get::<_, u64>(0)),
+        Err(rusqlite::Error::IntegralValueOutOfRange(0, -1))
+    ));
+}
+
 fn reason(e: Error) -> String {
     match e {
         Error::Detailed { code, detail, .. } => {
@@ -96,6 +116,85 @@ async fn another_store_under_the_same_project_is_an_identity_mismatch() {
     let e = Project::open(a.path()).err().unwrap();
     let got = code_or_reason(e);
     assert_eq!(got, "identity_mismatch");
+}
+
+#[tokio::test]
+async fn a_foreign_backup_is_refused_before_replacing_the_product_database() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    project_with_packs(a.path(), &["keep this Project"]).await;
+    project_with_packs(b.path(), &["another Project"]).await;
+
+    let source_db = b.path().join(".calve/product.sqlite3");
+    let source = {
+        let connection = rusqlite::Connection::open(&source_db).unwrap();
+        calve_app::backup::take(
+            &connection,
+            &source_db,
+            "pre-migration",
+            calve_app::PRODUCT_SCHEMA,
+        )
+        .unwrap()
+    };
+    let name = source.file_name().unwrap().to_str().unwrap();
+    let target = a.path().join(".calve/backups").join(name);
+    fs::copy(&source, &target).unwrap();
+    fs::copy(
+        source.with_extension("db.sha256"),
+        target.with_extension("db.sha256"),
+    )
+    .unwrap();
+
+    let db_path = a.path().join(".calve/product.sqlite3");
+    let before = fs::read(&db_path).unwrap();
+    let error = calve_app::recovery::restore_and_reconcile(a.path(), name)
+        .await
+        .unwrap_err();
+    assert_eq!(reason(error), "identity_mismatch");
+    assert!(
+        fs::read(&db_path).unwrap() == before,
+        "database was replaced"
+    );
+    Project::open_reader(a.path()).unwrap();
+}
+
+#[tokio::test]
+async fn an_unrecognized_database_backup_is_refused_before_replacing_the_product_database() {
+    let project = tempfile::tempdir().unwrap();
+    project_with_packs(project.path(), &["keep this Project"]).await;
+    let source = tempfile::tempdir().unwrap();
+    let source_db = source.path().join("unrecognized.sqlite3");
+    let connection = rusqlite::Connection::open(&source_db).unwrap();
+    connection
+        .execute_batch("CREATE TABLE scratch (value INTEGER)")
+        .unwrap();
+    let backup = project
+        .path()
+        .join(".calve/backups/product-unrecognized.db");
+    connection
+        .execute("VACUUM INTO ?1", [backup.to_str().unwrap()])
+        .unwrap();
+    let digest = openaevc::crypto::sha256(&fs::read(&backup).unwrap());
+    fs::write(
+        backup.with_extension("db.sha256"),
+        digest.to_string().trim_start_matches("sha256:"),
+    )
+    .unwrap();
+
+    let db_path = project.path().join(".calve/product.sqlite3");
+    let before = fs::read(&db_path).unwrap();
+    let error =
+        calve_app::recovery::restore_and_reconcile(project.path(), "product-unrecognized.db")
+            .await
+            .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "CORRUPT_PRODUCT_STATE: unrecognized project database schema"
+    );
+    assert!(
+        fs::read(&db_path).unwrap() == before,
+        "database was replaced"
+    );
+    Project::open_reader(project.path()).unwrap();
 }
 
 fn code_or_reason(e: Error) -> String {

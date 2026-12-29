@@ -48,8 +48,8 @@ fn sidecar(path: &Path) -> PathBuf {
 }
 
 /// Whether `path` still has the SHA-256 recorded when it was taken.
-fn digest_ok(path: &Path) -> Result<bool> {
-    let recorded = match fs::read_to_string(sidecar(path)) {
+fn digest_ok(path: &Path, digest_path: &Path) -> Result<bool> {
+    let recorded = match fs::read_to_string(digest_path) {
         Ok(r) => r,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e.into()),
@@ -166,7 +166,7 @@ pub fn list(db_path: &Path) -> Result<Vec<Value>> {
                 "bytes": fs::metadata(&path)?.len(),
                 "created": jiff::Timestamp::try_from(modified).map(|t| t.to_string()).unwrap_or_default(),
                 "integrity": integrity(&path).unwrap_or_else(|e| e.to_string()),
-                "digest_ok": digest_ok(&path)?}))
+                "digest_ok": digest_ok(&path, &sidecar(&path))?}))
         })
         .collect()
 }
@@ -185,18 +185,42 @@ pub fn restore(db_path: &Path, backup: &str) -> Result<Value> {
     if !source.is_file() {
         return Err(coded("NOT_FOUND", format!("backup {backup} not found")));
     }
-    if !digest_ok(&source)? {
-        return Err(coded(
-            "CORRUPT_PRODUCT_STATE",
-            format!("backup {backup} does not match its recorded SHA-256"),
-        ));
+    let tmp = db_path.with_extension("sqlite3.restore");
+    match fs::remove_file(&tmp) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
     }
-    let check = integrity(&source)?;
-    if check != "ok" {
-        return Err(coded(
-            "CORRUPT_PRODUCT_STATE",
-            format!("backup {backup} failed its integrity check: {check}"),
-        ));
+    let stage = || -> Result<()> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        {
+            let mut output = options.open(&tmp)?;
+            std::io::copy(&mut fs::File::open(&source)?, &mut output)?;
+        }
+        if !digest_ok(&tmp, &sidecar(&source))? {
+            return Err(coded(
+                "CORRUPT_PRODUCT_STATE",
+                format!("backup {backup} does not match its recorded SHA-256"),
+            ));
+        }
+        let check = integrity(&tmp)?;
+        if check != "ok" {
+            return Err(coded(
+                "CORRUPT_PRODUCT_STATE",
+                format!("backup {backup} failed its integrity check: {check}"),
+            ));
+        }
+        crate::recovery::verify_backup(&tmp, db_path)
+    };
+    if let Err(error) = stage() {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
     }
     let mut kept = None;
     if db_path.is_file()
@@ -208,8 +232,6 @@ pub fn restore(db_path: &Path, backup: &str) -> Result<Value> {
         let schema: u32 = current.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         kept = Some(take(&current, db_path, "pre-restore", schema)?);
     }
-    let tmp = db_path.with_extension("sqlite3.restore");
-    fs::copy(&source, &tmp)?;
     crate::journal::sync_file(&tmp)?;
     crate::journal::fault("restore.before_swap");
     for suffix in ["-wal", "-shm"] {

@@ -1,4 +1,4 @@
- Calve  project: openaevc  workspace: main  ChangePack cpk_agqykfiycb375huv2wnokrbreu   ● healthy                                   v0.1.0  ^P Commands  ? Help
+ Calve  project: openaevc  workspace: main  ChangePack cpk_agqykfiycb375huv2wnokrbreu   ● healthy                                   v0.1.1  ^P Commands  ? Help
 ┌ Navigation ────────┐┌ ChangePack cpk_agqykfiycb375huv2wnokrbreu ────────────────────────────────────────────────┐┌ Inspector ────────────────────────────────┐
 │ PROJECT            ││ Summary  Diff  Verify  Risk  Evidence  Review  Receipts  Events  Raw                      ││ Summary  Relations  Eligibility  Raw  [ ] │
 │  Overview        5 ││                                                                                           ││cpk_…ycb375huv2wnokrbreu                   │

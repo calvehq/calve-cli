@@ -55,6 +55,31 @@ async fn workspace_membership_does_not_duplicate_project_state() {
     );
 }
 
+/// F-04: a registered path names its Project, and the membership is by Project ID.
+#[tokio::test]
+async fn a_workspace_adds_a_project_by_its_registered_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let project_path = temp.path().join("project");
+    let project = Project::init(&project_path, Some("ByPath")).await.unwrap();
+    let id = project.identity.project_id.clone();
+    let mut registry = Registry::open_at(&temp.path().join("data")).unwrap();
+    registry.register_project(&project.info(), None).unwrap();
+    let team = registry.create("team").unwrap();
+    let path = project_path.to_str().unwrap();
+    let view = registry.add_project(&team.id, path).unwrap();
+    let members: Vec<_> = view
+        .projects
+        .iter()
+        .map(|p| p.project_id.as_str())
+        .collect();
+    assert_eq!(members, [id.as_str()]);
+    // Adding it again, by ID, changes nothing.
+    assert_eq!(
+        registry.add_project(&team.id, &id).unwrap().projects.len(),
+        1
+    );
+}
+
 #[tokio::test]
 async fn copied_identity_is_blocked_until_original_is_relocated() {
     let temp = tempfile::tempdir().unwrap();

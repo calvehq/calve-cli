@@ -17,7 +17,7 @@ This document states what Calve defends, what it deliberately does not, and wher
 | Boundary | Trusted side | Untrusted side | Mechanism | Evidence |
 |---|---|---|---|---|
 | **Same OS user** | every process of the user running Calve | — | none: same-user processes are **trusted** (user decision; like ssh-agent/gpg-agent) | asserted by tests (ADR 0016) |
-| Other local users | the user | other accounts | Unix: 0700/0600 permissions; Windows: owner-only DACLs, pipe DACL, impersonation SID check | M5 (Windows PENDING native) |
+| Other local users | the user | other accounts | Unix: 0700/0600 permissions; Windows: owner-only DACLs, pipe DACL, impersonation SID check | Unix mode and Windows DACL checks in the test suites (CI on Linux, macOS and Windows); Windows second-account checks ([Windows boundary](windows-boundary.md)) |
 | Network / catalog mirrors | the pinned root of trust | mirrors, CDNs, the network | TUF (sigstore-tuf 0.15.0) + Calve catalog policy, bounded transport, floors and a pinned repository identity | FG2a, FG15 reruns; G1-TUF conformance 119/119 ×3, malicious-mirror tests; G1 PENDING CI |
 | Extension planning code (T1) | the host | `cic.wasm` | wasm without imports, memory/fuel caps, supervised child (`clv __cic-sandbox`, Linux Landlock deny-all) with a hard wall-clock kill; every response validated (cardinality, order, paths, canonical JSON) | FG3, FG4, FG13; M2 `cic_host`, `cic_sessions`, `cic_fixture`, calve-extensions conformance |
 | Check plans (T1 output run as T3) | the user's approval | a package's `check_plan` | runs only after the user approves a digest covering the plan, the package (id, version, target, file digests) and the resolved executable (path + sha256), re-checked before each spawn; bare program on absolute `PATH` entries only; candidate copied without following symlinks; credential/loader environment names refused (defence in depth) | M2 `checks` unit tests, `domains` e2e incl. `check_plan_approval_is_bound_to_the_resolved_executable` |
@@ -52,14 +52,19 @@ This document states what Calve defends, what it deliberately does not, and wher
 | Local trust state | no tamper resistance against the same OS user; rollback resistance only against network/mirror attackers | FG15, FG2a |
 | Store history | the hash chain proves extension of the checkpointed journal; full-chain rewrite detection only back to a pinned signed checkpoint | FG10, M4 |
 | Capture | no atomicity across OpenAEVC commands; the candidate digest is never equal after a rollback; a raw OpenAEVC client can seal a pack Calve considers incomplete | FG7, M4 |
-| Catalog delegation conformance | shown on Linux (119/119 ×3) and by regression tests on Linux + Windows; not yet on CI runners, macOS or aarch64 | G1-TUF report — G1 PENDING CI; macOS/aarch64 BLOCKED |
+| Catalog delegation conformance | shown on Linux (119/119 ×3); regression tests (`catalog_delegation`) run in CI on x86_64 Linux, aarch64 macOS and x86_64 Windows; not on aarch64 Linux or x86_64 macOS | G1-TUF report; CI |
 | Catalog verifier dependency | sigstore-tuf is pre-1.0 with frequent releases and counts distinct key ids toward thresholds; target bytes are buffered up to the configured cap | exact pin + re-run on bump; policy tests (duplicate key material); `target_max_length` per catalog (M2) |
 
 ## 6. Platform status
 
 | Platform | Status |
 |---|---|
-| Linux x86_64 | Tested locally: full suites on WSL2 kernel 6.6, ext4 and tmpfs |
-| Windows x86_64 (gnu) | Tested natively from cross-compiled binaries. Other-user, squatting and remote checks are not tested; see [Windows boundary](windows-boundary.md) |
-| Windows MSVC | Not built yet |
-| macOS, aarch64 | Not built or tested yet |
+Every release target is built by the release workflow, and CI runs `xtask qualify-package` on its archive natively on its own architecture: the bundled SQLite, the upgrade from the previous release's archive and the published first-party extensions. The release workflow also installs each release archive cleanly from the release files (`verify-release --smoke`) before qualifying it on its own architecture. The full test suites run on three of them.
+
+| Target | Full test suites | Native archive checks |
+|---|---|---|
+| `x86_64-unknown-linux-gnu` | CI (`ubuntu-latest`); also locally on ext4 and tmpfs | CI |
+| `aarch64-unknown-linux-gnu` | Not run | CI (`ubuntu-24.04-arm`) |
+| `aarch64-apple-darwin` | CI (`macos-latest`) | CI |
+| `x86_64-apple-darwin` | Not run; built on Apple Silicon | CI (`macos-15-intel`) |
+| `x86_64-pc-windows-msvc` | CI (`windows-latest`, one test thread); second-account checks, see [Windows boundary](windows-boundary.md) | CI |

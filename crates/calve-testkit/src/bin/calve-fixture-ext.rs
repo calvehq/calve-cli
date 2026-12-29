@@ -214,10 +214,18 @@ impl Extension for Toy {
                     ("org.example.toy.changed_bytes".to_owned(), bytes as i64),
                 ]
                 .into();
+                // Synthetic output for the product's evaluator fact-admission regression.
+                let mut facts = Facts::new();
+                if files
+                    .iter()
+                    .any(|e| e.target.locator == "eval-fact-reserved.toy")
+                {
+                    facts.insert("evaluation.fixture.verdict".into(), FactValue::Bool(true));
+                }
                 enc(serde_json::to_value(EvaluateOutput {
                     verdict,
                     metrics,
-                    facts: Default::default(),
+                    facts,
                 }))
             }
             Operation::ValidateEffect { effect, .. } => {
@@ -299,10 +307,39 @@ impl Extension for Toy {
                 } else {
                     VerificationStatus::Pass
                 };
+                // Synthetic outputs for the product's fact-admission regression.
+                let mut facts = Facts::new();
+                match config.as_ref().and_then(|c| c["path"].as_str()) {
+                    Some("fact-owned.toy") => {
+                        facts.insert(format!("{ID}.fixture"), FactValue::Bool(true));
+                    }
+                    Some("fact-reserved.toy") => {
+                        facts.insert("verification.fixture.status".into(), FactValue::Bool(true));
+                    }
+                    Some("fact-lookalike.toy") => {
+                        facts.insert("org.example.toyx.fixture".into(), FactValue::Bool(true));
+                    }
+                    Some("fact-duplicate.toy") => {
+                        let name = format!("{ID}.fixture");
+                        host.call(HostCall::FactEmit {
+                            name: name.clone(),
+                            value: FactValue::Bool(true),
+                        })?;
+                        facts.insert(name, FactValue::Bool(false));
+                    }
+                    Some(path @ ("fact-limit.toy" | "fact-over-limit.toy")) => {
+                        let count = if path == "fact-limit.toy" { 1024 } else { 1025 };
+                        facts.extend(
+                            (0..count)
+                                .map(|i| (format!("{ID}.fixture.{i}"), FactValue::Bool(true))),
+                        );
+                    }
+                    _ => {}
+                }
                 enc(serde_json::to_value(VerifyOutput {
                     status,
                     findings,
-                    facts: Default::default(),
+                    facts,
                 }))
             }
             other => Err(WireError::new(

@@ -1534,13 +1534,10 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &App, screen: &Screen, overlay: &Ove
                     Some(l) if l.value.is_some() => {
                         let p = l.value.as_ref().expect("checked");
                         let blockers = p["blockers"].as_array().cloned().unwrap_or_default();
-                        if blockers.is_empty() {
+                        if p["ready"] == true {
                             lines.push(Line::from(span(
-                                format!(
-                                    "{} Backend preflight: ready",
-                                    app.symbols.tone(Tone::Success)
-                                ),
-                                theme.tone(Tone::Success),
+                                "Recorded checks passed. OpenAEVC checks again on promotion.",
+                                theme.tone(Tone::Neutral),
                             )));
                         }
                         for b in blockers {
