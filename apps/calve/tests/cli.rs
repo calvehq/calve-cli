@@ -488,10 +488,20 @@ fn cli_workflow() {
     assert_eq!(version["openaevc_crate_version"], OPENAEVC_CRATE_VERSION);
     assert_eq!(version["openaevc_revision"], OPENAEVC_REVISION);
     let doctor = calve(&["--project", root, "doctor"]);
-    assert_eq!(doctor["compatibility"]["protocol"], "0.1.0");
-    assert_eq!(doctor["compatibility"]["extension_contract"], "0.1.0");
-    assert_eq!(doctor["compatibility"]["runtime_version"], "0.1.2");
-    assert_eq!(doctor["compatibility"]["openaevc_tag"], "v0.1.2");
+    // The negotiated versions are the newest both sides speak.
+    assert_eq!(
+        doctor["compatibility"]["protocol"],
+        openaevc::protocol::PROTOCOL_VERSION.to_string()
+    );
+    assert_eq!(
+        doctor["compatibility"]["extension_contract"],
+        openaevc::protocol::CONTRACT_VERSION.to_string()
+    );
+    assert_eq!(
+        doctor["compatibility"]["runtime_version"],
+        OPENAEVC_CRATE_VERSION
+    );
+    assert_eq!(doctor["compatibility"]["openaevc_tag"], OPENAEVC_TAG);
     let intent = calve(&["--project", root, "intent", "create", "Ship a change"]);
     let intent_id = intent["id"].as_str().unwrap();
     let prerequisite = calve(&["--project", root, "task", "create", intent_id, "Prepare"]);

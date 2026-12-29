@@ -504,7 +504,9 @@ fn fixture_project(env: &Env, r: &mut Repo) -> String {
 fn scenario_p_a_package_is_judged_on_its_protocol_range() {
     for (range, accepted) in [
         (json!([[0, 0], [0, 0]]), false),
-        (json!([[0, 2], [0, 3]]), false),
+        // The v0.2 SDK speaks extension contracts 0.1 and 0.2: 0.2-0.3 overlaps, 0.3-0.4 does not.
+        (json!([[0, 2], [0, 3]]), true),
+        (json!([[0, 3], [0, 4]]), false),
         (json!([[9, 0], [9, 1]]), false),
         (json!([[0, 3], [0, 0]]), false),
         (json!([[0, 0], [0, 1]]), true),
