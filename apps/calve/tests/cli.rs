@@ -482,12 +482,11 @@ fn cli_workflow() {
     assert_eq!(init["root"], shown);
     let version = calve(&["version"]);
     assert_eq!(version["calve"], "0.1.1");
-    assert_eq!(version["openaevc_tag"], "v0.1.2");
-    assert_eq!(version["openaevc_crate_version"], "0.1.2");
-    assert_eq!(
-        version["openaevc_revision"],
-        "a71d35d3ae39786ae99f57d7c51fcb0fade27acc"
-    );
+    // The pin is reported as built (a temporary qualification pin while one is in place).
+    use calve_app::compatibility::{OPENAEVC_CRATE_VERSION, OPENAEVC_REVISION, OPENAEVC_TAG};
+    assert_eq!(version["openaevc_tag"], OPENAEVC_TAG);
+    assert_eq!(version["openaevc_crate_version"], OPENAEVC_CRATE_VERSION);
+    assert_eq!(version["openaevc_revision"], OPENAEVC_REVISION);
     let doctor = calve(&["--project", root, "doctor"]);
     assert_eq!(doctor["compatibility"]["protocol"], "0.1.0");
     assert_eq!(doctor["compatibility"]["extension_contract"], "0.1.0");

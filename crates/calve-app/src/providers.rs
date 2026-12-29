@@ -769,17 +769,20 @@ impl Project {
     async fn put_context(&self, record: &Value) -> Result<openaevc::protocol::Digest> {
         let data = calve_integration_contract::jcs::to_vec(record)
             .map_err(|_| invalid("worker context is not canonical JSON"))?;
+        let body = serde_json::to_value(openaevc::protocol::Blob {
+            media_type: "application/vnd.calve.worker-context+json".into(),
+            data,
+        })?;
+        // OpenAEVC v0.2: an object's protocol stamp follows its content (AEVC-VER-0007).
+        let kind = openaevc::protocol::ObjectKind::Blob;
         let object = openaevc::core::ImmutableObject::build(openaevc::protocol::ObjectEnvelope {
-            kind: openaevc::protocol::ObjectKind::Blob,
-            protocol_version: openaevc::protocol::PROTOCOL_VERSION,
+            kind,
+            protocol_version: openaevc::protocol::compat::object_version(kind, &body),
             namespace: self.identity.namespace_id,
             id: None,
             created_seq: 0,
             creator: self.identity.created_by,
-            body: serde_json::to_value(openaevc::protocol::Blob {
-                media_type: "application/vnd.calve.worker-context+json".into(),
-                data,
-            })?,
+            body,
             signatures: vec![],
         })?;
         let digest = object.digest();
