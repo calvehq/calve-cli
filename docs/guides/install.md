@@ -2,7 +2,7 @@
 
 Calve ships two binaries, `clv` (the command-line interface) and `calved` (the daemon), and no extensions. Extensions come from a signed catalog.
 
-The latest published version is [Calve v0.1.0](https://github.com/calvehq/calve-cli/releases/tag/v0.1.0). This checkout builds the v0.1.1 candidate.
+Releases: <https://github.com/calvehq/calve-cli/releases>. The latest is [Calve v0.1.1](https://github.com/calvehq/calve-cli/releases/tag/v0.1.1).
 
 ## From a release archive
 
