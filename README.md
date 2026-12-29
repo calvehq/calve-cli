@@ -23,7 +23,7 @@ Intent → Task → ChangePack → capture / agent run → seal → verify & rev
 cargo build --workspace --locked      # Rust 1.95+; builds clv and calved
 ```
 
-Calve pins OpenAEVC `v0.1.0` from its public tag; see [compatibility](docs/compatibility/openaevc.md). To install a release and verify it, see the [install guide](docs/guides/install.md).
+Calve pins OpenAEVC `v0.1.2` from its public tag. See the [compatibility guide](docs/compatibility/openaevc.md) and [install guide](docs/guides/install.md).
 
 ## A first change
 

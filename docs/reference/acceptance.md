@@ -21,11 +21,11 @@
 | O — Console reconnect | `examples::scenario_o` | Pass (Linux) | The console engine against a real calved, without a terminal. |
 | P — Version incompatibility | `acceptance::scenario_p_version_incompatibility`, `acceptance::scenario_p_simulated_runtime_ranges`, `extensions::scenario_p_a_package_is_judged_on_its_protocol_range` | **Approved substitution** (pass-with-deviation) | Real packages; the runtime side is simulated. See below. |
 
-## Scenario C: approved v0.1.0 deviation
+## Scenario C: approved deviation
 
 The original text stands in the acceptance definition. The owner approved a narrow deviation for generations that carry effects.
 
-**Why:** OpenAEVC v0.1.0 keeps a pack's effects on reopen (`handlers/packs.rs::reopen`), only ever appends to them (`handlers/execution.rs:590`), and promotes only when every effect's `provenance.generation` equals the current generation (`handlers/promotion.rs:95-104`). No command removes an effect, so a pack with effects could never be promoted after a reopen.
+**Why:** OpenAEVC (v0.1.0, and still v0.1.2) keeps a pack's effects on reopen (`handlers/packs.rs::reopen`), only ever appends to them (`handlers/execution.rs:592` in v0.1.2), and promotes only when every effect's `provenance.generation` equals the current generation (`handlers/promotion.rs:96-104` in v0.1.2). No command removes an effect, so a pack with effects could never be promoted after a reopen.
 
 **What Calve does:** `pack reopen` on such a pack is refused with `REOPEN_UNSAFE` before anything changes, naming the way on. Nothing supersedes on its own. `supersede start` is the explicit operation: it works from OPEN, SEALED or QUALIFIED, and the original is abandoned last, only when the saga's checks pass. This is **not an unqualified pass**.
 

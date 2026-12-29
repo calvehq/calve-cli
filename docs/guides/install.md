@@ -2,11 +2,11 @@
 
 Calve ships two binaries, `clv` (the command-line interface) and `calved` (the daemon), and no extensions. Extensions come from a signed catalog.
 
-> Releases: <https://github.com/calvehq/calve-cli/releases>. The latest is v0.1.0.
+The latest published version is [Calve v0.1.0](https://github.com/calvehq/calve-cli/releases/tag/v0.1.0). This checkout builds the v0.1.1 candidate.
 
 ## From a release archive
 
-Each release has an archive per platform: `calve-<version>-<target>`, with its SBOM (`.cdx.json`), `SHA256SUMS`, attestations and a Sigstore bundle. Targets built by the release workflow are `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`. On macOS, materialization can create files but refuses to replace or delete them unless you pass `--allow-unsafe-fs`.
+Each release has an archive per platform: `calve-<version>-<target>`, with its SBOM (`.cdx.json`), `SHA256SUMS`, attestations and a Sigstore bundle. Targets built by the release workflow are `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`. Materialization replaces and deletes files when the filesystem has the rename primitives it needs: atomic exchange on Linux and on APFS (macOS); on Windows, two no-replace renames, so a replaced path is briefly absent. On a filesystem without atomic exchange or no-replace rename, such as HFS+, it can create files but refuses to replace or delete them unless you pass `--allow-unsafe-fs`.
 
 1. Download every file of the release into one directory. Verification checks them all, and needs the `.intoto.json` attestations.
 2. [Verify them](verify-a-release.md). Do this before you run anything.
@@ -28,7 +28,15 @@ cargo build --workspace --locked --release     # Rust 1.95; toolchain pinned in 
 export PATH="$PWD/target/release:$PATH"
 ```
 
-OpenAEVC v0.1.0 comes from its public tag over HTTPS, so no key or token is needed.
+OpenAEVC v0.1.2 comes from its public tag over HTTPS, so no key or token is needed.
+
+### Upgrade an existing installation
+
+Stop the old daemon with `clv daemon stop` before replacing the binaries. Back up your Project and its machine data directory after the daemon and other Calve processes have stopped. The Project contains the runtime and product databases, and the machine data directory holds Project authority, catalog trust state and Workspace registrations. Keep both copies private.
+
+Replace `clv` and `calved` together. If a daemon of the other version is still running, every request through it fails with `DAEMON_INCOMPATIBLE` and nothing changes; stop it and let the new `calved` start. Run `clv version` and then `clv doctor` in the Project. Use [recovery inspection](../reference/cli.md#clv-recover) if either reports a problem. See the [compatibility guide](../compatibility/openaevc.md) for changes to qualification.
+
+Going back to Calve 0.1.0 reintroduces the security issues this release fixes, so it is not a supported rollback. To recover from a failed upgrade, restore the backup you made before upgrading.
 
 ## Add a catalog
 

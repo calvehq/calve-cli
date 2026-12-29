@@ -491,6 +491,86 @@ pub(crate) fn project_runtime_key(state: &Path) -> Result<openaevc::protocol::Pu
     Ok(signing_key(&keys.runtime_seed)?.public_key())
 }
 
+/// D-12: an exported authority (`keys.toml` text and identity files) checked against the
+/// Project's store before any of it is written, without starting a runtime (the store is only
+/// read, as `recover inspect` reads it). The keys must parse as a key file with three valid seeds;
+/// the root seed must be the key the Project's creator was registered with, and the runtime seed
+/// the one that signed the store's receipts; every identity must be a valid identity file whose
+/// seed is its principal's registered key (OpenAEVC principals are immutable, and each is recorded
+/// by a `principal.registered` event). Errors name fields, never key material.
+pub(crate) fn check_authority_bundle(
+    state: &Path,
+    identity: &ProjectIdentity,
+    keys: &str,
+    identities: &[(&str, &str)],
+) -> Result<()> {
+    use openaevc::store::Store;
+    let refused = |why: &str| {
+        invalid(format!(
+            "authority file refused: {why}; nothing was imported"
+        ))
+    };
+    let keys: Keys =
+        toml::from_str(keys).map_err(|_| refused("its keys are not a Calve key file"))?;
+    let mut public = BTreeMap::new();
+    for (name, seed) in [
+        ("admin", &keys.admin_seed),
+        ("root", &keys.root_seed),
+        ("runtime", &keys.runtime_seed),
+    ] {
+        let key =
+            signing_key(seed).map_err(|_| refused(&format!("its {name} seed is not a key")))?;
+        public.insert(name, key.public_key());
+    }
+    let store = SqliteStore::open(&state.join("openaevc"), SqliteOptions::default())?;
+    let ns = &identity.namespace_id;
+    let mut registered = BTreeMap::new();
+    for e in store.read_events(ns, 0, usize::MAX)? {
+        if e.kind == "principal.registered" {
+            let p = &e.body["principal"];
+            registered.insert(
+                p["id"].as_str().unwrap_or_default().to_owned(),
+                p["public_key"].clone(),
+            );
+        }
+    }
+    let key_of = |principal: PrincipalId| registered.get(&principal.to_string());
+    if key_of(identity.created_by) != Some(&json!(public["root"])) {
+        return Err(refused("its root key is not this Project's"));
+    }
+    if let Some((digest, _)) = store
+        .list_index(ns, Some(ObjectKind::Receipt), None, 1)?
+        .first()
+    {
+        let receipt = store
+            .get_object(digest)?
+            .ok_or_else(|| invalid(format!("receipt {digest} is missing from the store")))?;
+        if !continuity::signed_by(receipt.envelope(), &public["runtime"]).map_err(invalid)? {
+            return Err(refused(
+                "its runtime key did not sign this Project's receipts",
+            ));
+        }
+    }
+    for (file, text) in identities {
+        let (principal, key) = identities::check_file(file, text)
+            .map_err(|why| refused(&format!("identity {file:?} {why}")))?;
+        match key_of(principal) {
+            None => {
+                return Err(refused(&format!(
+                    "identity {file:?} names a principal this Project does not have"
+                )));
+            }
+            Some(k) if *k != json!(key) => {
+                return Err(refused(&format!(
+                    "identity {file:?} holds a key that is not its principal's"
+                )));
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
 /// Runs a binary's main on a thread with the stack Linux gives a main thread (8 MiB):
 /// Windows gives only 1 MiB, which a debug build's command futures overflow. Hidden helper
 /// modes stay on the real main thread; they need to be its only thread.
@@ -712,27 +792,8 @@ pub(crate) fn init_db(path: &Path, mode: DbOpen) -> Result<Connection> {
         }
         _ => {}
     }
-    // The first Calve slice recorded schema_migrations but not SQLite user_version.
     let from = if version == 0 {
-        let legacy: Option<u32> = db
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
-                row.get(0)
-            })
-            .optional()
-            .map_err(|_| {
-                coded(
-                    "CORRUPT_PRODUCT_STATE",
-                    "unrecognized project database schema",
-                )
-            })?
-            .flatten();
-        if legacy != Some(1) {
-            return Err(coded(
-                "CORRUPT_PRODUCT_STATE",
-                "unrecognized project database schema",
-            ));
-        }
-        1
+        verify_product_schema(&db, version)?
     } else {
         version
     };
@@ -749,6 +810,24 @@ pub(crate) fn init_db(path: &Path, mode: DbOpen) -> Result<Connection> {
         serde_json::json!({"database": "project", "path": path, "from": version, "to": PRODUCT_SCHEMA}),
     );
     Ok(db)
+}
+
+fn verify_product_schema(db: &Connection, version: u32) -> Result<u32> {
+    let recorded: Option<u32> = db
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+            row.get(0)
+        })
+        .ok()
+        .flatten();
+    // The first Calve slice recorded schema_migrations but not SQLite user_version.
+    let expected = if version == 0 { 1 } else { version };
+    if recorded == Some(expected) {
+        return Ok(expected);
+    }
+    Err(coded(
+        "CORRUPT_PRODUCT_STATE",
+        "unrecognized project database schema",
+    ))
 }
 
 fn migrate_task_dependencies(db: &mut Connection) -> Result<()> {
@@ -1412,7 +1491,15 @@ impl Project {
                 ));
             }
         }
-        let keys: Keys = toml::from_str(&fs::read_to_string(key_path)?)?;
+        let keys: Keys = toml::from_str(&fs::read_to_string(&key_path).map_err(|e| {
+            coded(
+                "IO_ERROR",
+                format!(
+                    "cannot read the Project authority {}: {e}",
+                    key_path.display()
+                ),
+            )
+        })?)?;
         // §46.4 gate, nothing written until every check passed: product database version,
         // OpenAEVC protocol/contract, enabled extensions.
         let db_path = state.join("product.sqlite3");

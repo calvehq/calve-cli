@@ -18,7 +18,6 @@ base64.workspace = true
 aho-corasick.workspace = true
 zeroize.workspace = true
 clap.workspace = true
-ed25519-dalek.workspace = true
 openaevc = { workspace = true, features = ["runtime"] }
 openaevc-sdk.workspace = true
 rusqlite.workspace = true

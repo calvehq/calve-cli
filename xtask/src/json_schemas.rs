@@ -8,7 +8,9 @@
 //! type or touching `required`), and regenerates `calve-api/src/json_commands.rs`.
 //!
 //! Schemas use a small JSON Schema subset: `type`, `properties`, `required`, `items`,
-//! `additionalProperties` (for maps with data-derived keys).
+//! `additionalProperties` (for maps with data-derived keys), and `const`, `if`/`then`/`else` and
+//! `allOf` for fields that only some states carry (written by hand and reviewed; `--write` never
+//! adds or removes them).
 //!
 //! Typed commands (`calve_api::responses::typed`) are different: their response type is the
 //! contract. Their schema is generated from the type (so optional fields, nullability and every
@@ -110,6 +112,29 @@ pub fn validate(schema: &Value, v: &Value, path: &str, out: &mut Vec<String>) {
         if !ok {
             out.push(format!("{path}: {k}, schema allows {allowed:?}"));
             return;
+        }
+    }
+    if let Some(c) = s.get("const")
+        && v != c
+    {
+        out.push(format!("{path}: {v}, schema requires {c}"));
+        return;
+    }
+    // Conditional requirements (`if`/`then`/`else`, `allOf`) let a state field decide which
+    // other fields must be present; they only ever add checks.
+    for sub in s
+        .get("allOf")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        validate(sub, v, path, out);
+    }
+    if let Some(cond) = s.get("if") {
+        let mut miss = vec![];
+        validate(cond, v, path, &mut miss);
+        if let Some(branch) = s.get(if miss.is_empty() { "then" } else { "else" }) {
+            validate(branch, v, path, out);
         }
     }
     if let Some(o) = v.as_object() {
@@ -411,5 +436,209 @@ mod tests {
         );
         assert!(m["properties"].get("new").is_some());
         assert_eq!(m["required"], s["required"]);
+    }
+
+    fn problems(schema: &Value, v: &Value) -> Vec<String> {
+        let mut out = vec![];
+        validate(schema, v, "", &mut out);
+        out
+    }
+
+    #[test]
+    fn conditional_keywords_only_add_requirements() {
+        let s = json!({"type": "object", "properties": {"state": {"type": "string"}},
+            "required": ["state"],
+            "allOf": [{"if": {"properties": {"state": {"const": "ok"}}, "required": ["state"]},
+                       "then": {"required": ["report"]}, "else": {"required": ["why"]}}]});
+        assert!(problems(&s, &json!({"state": "ok", "report": 1})).is_empty());
+        assert!(problems(&s, &json!({"state": "no", "why": "x"})).is_empty());
+        assert_eq!(problems(&s, &json!({"state": "ok"})).len(), 1);
+        assert_eq!(problems(&s, &json!({"state": "no"})).len(), 1);
+        assert_eq!(problems(&s, &json!({})).len(), 2, "state stays required");
+        assert_eq!(problems(&json!({"const": "a"}), &json!("b")).len(), 1);
+    }
+
+    /// F-13: `recover inspect` reports every state Calve 0.1.0 already emits (and F-07's
+    /// `error` continuity); fields a state guarantees stay required. Shapes are those recorded
+    /// from the real 0.1.0 and 0.1.1 binaries (evidence `f13-states.*`).
+    #[test]
+    fn recover_inspect_schema_follows_the_reported_states() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../docs/reference/json/v1/recover.inspect.json");
+        let doc: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let schema = &doc["schema"];
+        let owner = json!({"pid": 1, "nonce": "n", "session": "ses_1", "host": "h", "started": 1});
+        let binding = json!({"project_id": "prj_1", "namespace_id": "ns_1", "genesis_hash": "sha256:00",
+            "checkpoint_seq": 2, "matches_project": true});
+        let report = json!({"genesis_hash": "sha256:00", "bound": true, "verified_from": 2, "head": 3,
+            "head_hash": "sha256:01", "signed_checkpoint": null});
+        let base = json!({"root": "/p", "read_only": true,
+            "identity": {"project_id": "prj_1", "namespace_id": "ns_1"},
+            "product_db": {"state": "ok", "schema": 17, "supported_schema": 17, "pending_migration": false,
+                "newer_than_supported": false, "integrity": "ok", "binding": binding},
+            "openaevc": {"state": "ok", "integrity_problems": [], "events": 3, "objects": 2, "journal_head": 3,
+                "continuity": {"state": "ok", "report": report}},
+            "interrupted_executions": [], "writer_lock": {"state": "free", "last_owner": owner},
+            "projection_lag": {"packs": 0}, "extensions": [], "leftovers": [], "backups": []});
+        let with = |pointer: &str, value: Value| {
+            let mut v = base.clone();
+            *v.pointer_mut(pointer).unwrap() = value;
+            v
+        };
+        let without = |pointer: &str, key: &str| {
+            let mut v = base.clone();
+            v.pointer_mut(pointer)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove(key);
+            v
+        };
+        let valid = [
+            ("populated", base.clone()),
+            ("fresh: no checkpoint", with("/projection_lag", Value::Null)),
+            (
+                "fresh: no lock file",
+                with("/writer_lock", json!({"state": "absent"})),
+            ),
+            (
+                "lock: unreadable last owner",
+                with("/writer_lock", json!({"state": "free", "last_owner": null})),
+            ),
+            (
+                "lock: held",
+                with("/writer_lock", json!({"state": "held", "owner": owner})),
+            ),
+            (
+                "lock: held, unreadable owner",
+                with("/writer_lock", json!({"state": "held", "owner": null})),
+            ),
+            ("unparseable project.toml", with("/identity", Value::Null)),
+            (
+                "continuity not checked",
+                with("/openaevc/continuity", json!({"state": "not_checked"})),
+            ),
+            (
+                "continuity: foreign binding",
+                with(
+                    "/openaevc/continuity",
+                    json!({"state": "recovery_required", "message": "m", "detail": {"k": 1}}),
+                ),
+            ),
+            (
+                "F-07: authority unreadable",
+                with(
+                    "/openaevc/continuity",
+                    json!({"state": "error", "error": "e"}),
+                ),
+            ),
+            (
+                "store in use",
+                with("/openaevc", json!({"state": "in_use", "note": "n"})),
+            ),
+            (
+                "store unavailable",
+                with("/openaevc", json!({"state": "unavailable", "error": "e"})),
+            ),
+            ("store corrupt", with("/openaevc/state", json!("corrupt"))),
+            (
+                "product db missing",
+                with("/product_db", json!({"state": "missing"})),
+            ),
+            (
+                "product db unreadable",
+                with("/product_db", json!({"state": "unreadable", "error": "e"})),
+            ),
+            (
+                "product db corrupt",
+                with("/product_db/binding", Value::Null),
+            ),
+        ];
+        for (case, v) in &valid {
+            assert!(
+                problems(schema, v).is_empty(),
+                "{case}: {:?}",
+                problems(schema, v)
+            );
+        }
+        let invalid = [
+            (
+                "ok continuity without report",
+                without("/openaevc/continuity", "report"),
+            ),
+            (
+                "recovery_required without message",
+                with(
+                    "/openaevc/continuity",
+                    json!({"state": "recovery_required", "detail": null}),
+                ),
+            ),
+            (
+                "error continuity without error",
+                with("/openaevc/continuity", json!({"state": "error"})),
+            ),
+            (
+                "continuity without state",
+                with("/openaevc/continuity", json!({"report": report})),
+            ),
+            ("ok store without events", without("/openaevc", "events")),
+            (
+                "ok store without continuity",
+                without("/openaevc", "continuity"),
+            ),
+            (
+                "unavailable store without error",
+                with("/openaevc", json!({"state": "unavailable"})),
+            ),
+            (
+                "ok product db without schema",
+                without("/product_db", "schema"),
+            ),
+            (
+                "ok product db without binding",
+                without("/product_db", "binding"),
+            ),
+            (
+                "unreadable product db without error",
+                with("/product_db", json!({"state": "unreadable"})),
+            ),
+            (
+                "free lock without last_owner",
+                with("/writer_lock", json!({"state": "free"})),
+            ),
+            (
+                "held lock without owner",
+                with("/writer_lock", json!({"state": "held"})),
+            ),
+            (
+                "lock without state",
+                with("/writer_lock", json!({"last_owner": owner})),
+            ),
+            (
+                "projection lag of the wrong type",
+                with("/projection_lag", json!("0")),
+            ),
+            (
+                "projection lag without packs",
+                with("/projection_lag", json!({})),
+            ),
+            (
+                "identity of the wrong type",
+                with("/identity", json!("prj_1")),
+            ),
+            (
+                "identity without project_id",
+                with("/identity", json!({"namespace_id": "ns_1"})),
+            ),
+            (
+                "report of the wrong type",
+                with("/openaevc/continuity/report", json!("ok")),
+            ),
+            ("missing product_db", without("", "product_db")),
+            ("missing projection_lag", without("", "projection_lag")),
+        ];
+        for (case, v) in &invalid {
+            assert!(!problems(schema, v).is_empty(), "{case} was accepted");
+        }
     }
 }

@@ -6,4 +6,6 @@ The CLI uses a running daemon automatically and otherwise runs requests in-proce
 
 The daemon keeps one open Project, and therefore one OpenAEVC runtime, per Project root. Queries such as `status`, `execution list` or console refreshes are answered while a long execution runs. Writers remain exclusive through the Project's file lock, and a second concurrent writer gets a retryable `PROJECT_LOCKED`. Replayed request IDs return the original response, and a request still in progress returns a retryable `REQUEST_IN_PROGRESS`.
 
+A daemon of another Calve version refuses every request with `DAEMON_INCOMPATIBLE` before any change. `clv daemon status` reports it as running with its version, and `clv daemon stop` or `restart` stops it. `stop` and `restart` return only after the daemon process has exited, so the next command can open the Project.
+
 On `SIGTERM` or Ctrl+C the daemon stops accepting connections, gives in-flight requests five seconds, and removes its socket. After a crash, `daemon start` replaces the stale socket; executions that were running are reported `LOST` once their lease expires.
