@@ -15,9 +15,18 @@ WORK="$(mktemp -d)"
 if command -v cygpath >/dev/null 2>&1; then WORK="$(cygpath -m "$WORK")"; fi
 # Windows often has `python` only (its `python3` may be the Store stub).
 if ! python3 -c '' >/dev/null 2>&1; then python3() { python "$@"; }; fi
-# Installed packages are read-only by design; make them writable again to clean up. A daemon an
-# example started is stopped first.
-trap '"$CALVE_BIN" daemon stop >/dev/null 2>&1 || true; chmod -R u+w "$WORK"; rm -rf "$WORK"' EXIT
+# Installed packages are read-only by design. Stop the daemon before making them writable
+# for cleanup. SQLite sidecar files can disappear during chmod, so judge cleanup by removal.
+cleanup_example() {
+  local status=$?
+  "$CALVE_BIN" daemon stop >/dev/null 2>&1 || true
+  chmod -R u+w "$WORK" 2>/dev/null || true
+  if ! rm -rf "$WORK" && [[ "$status" -eq 0 ]]; then
+    status=1
+  fi
+  exit "$status"
+}
+trap cleanup_example EXIT
 export XDG_DATA_HOME="$WORK/data" XDG_CONFIG_HOME="$WORK/config"
 # Under the test suite (which sets CALVE_TEST_GUARD), the same roots on every platform: macOS and
 # Windows do not use the XDG variables, and the guard refuses their real Calve directories.
