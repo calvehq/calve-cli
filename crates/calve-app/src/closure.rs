@@ -43,7 +43,9 @@ pub fn classify(kind: ObjectKind) -> NativeEdges {
         | ObjectKind::PromotionRecord
         | ObjectKind::Receipt
         | ObjectKind::Baseline
-        | ObjectKind::JournalCheckpoint => NativeEdges::Complete,
+        | ObjectKind::JournalCheckpoint
+        | ObjectKind::BlobManifest
+        | ObjectKind::HostCallTranscript => NativeEdges::Complete,
     }
 }
 
@@ -76,7 +78,11 @@ impl Project {
             }
             let native = self
                 .client
-                .query(Query::GetObjectClosure { digest: d })
+                .query(Query::GetObjectClosure {
+                    digest: d,
+                    after: None,
+                    limit: None,
+                })
                 .await?;
             let missing: Vec<Digest> =
                 serde_json::from_value(native["missing"].clone()).unwrap_or_default();

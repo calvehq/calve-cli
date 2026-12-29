@@ -709,9 +709,19 @@ fn check() -> Result<(), Box<dyn std::error::Error>> {
     let dependencies = manifest["workspace"]["dependencies"]
         .as_table()
         .ok_or("workspace has no dependencies table")?;
-    openaevc_rules::check_workspace_deps(dependencies, OPENAEVC_TAG)?;
+    openaevc_rules::check_workspace_deps(
+        dependencies,
+        OPENAEVC_TAG,
+        OPENAEVC_REVISION,
+        calve_app::compatibility::OPENAEVC_CRATE_VERSION,
+    )?;
     let lock: toml::Value = fs::read_to_string(root.join("Cargo.lock"))?.parse()?;
-    openaevc_rules::check_lock(&lock, OPENAEVC_TAG, OPENAEVC_REVISION)?;
+    openaevc_rules::check_lock(
+        &lock,
+        OPENAEVC_TAG,
+        OPENAEVC_REVISION,
+        calve_app::compatibility::OPENAEVC_CRATE_VERSION,
+    )?;
     for member in ["apps/calve", "xtask"]
         .into_iter()
         .map(PathBuf::from)
@@ -988,8 +998,9 @@ fn check_isolation() -> Result<(), Box<dyn std::error::Error>> {
     }
     members.sort();
     let want = format!(
-        "git+{}?tag={OPENAEVC_TAG}#{OPENAEVC_REVISION}",
-        openaevc_rules::GIT
+        "git+{}?{}#{OPENAEVC_REVISION}",
+        openaevc_rules::GIT,
+        openaevc_rules::source_query(OPENAEVC_TAG, OPENAEVC_REVISION)
     );
     for (name, dir) in members {
         let ws = scratch.join(&name);

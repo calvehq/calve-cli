@@ -717,6 +717,7 @@ impl Project {
                     pfx,
                     &format!("submit.{n}.{i}"),
                     Command::SubmitEffectProposal {
+                        idempotency_key: None,
                         execution: exe,
                         lease: lease.id,
                         effect: proposal.clone(),
@@ -779,6 +780,7 @@ impl Project {
                     pfx,
                     &step,
                     Command::AppendObservation {
+                        blob_ref: None,
                         execution: exe,
                         lease: lease.id,
                         kind: o.kind.clone(),
@@ -1036,6 +1038,7 @@ impl Project {
                     return Err(e.into());
                 }
                 let out = self.send_journaled(j, "capture", &step, Command::AppendObservation {
+                    blob_ref: None,
                     execution: exe,
                     lease: lease.id,
                     kind: spool.chunk_kind.clone(),

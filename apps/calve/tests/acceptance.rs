@@ -130,7 +130,8 @@ fn scenario_p_version_incompatibility() {
         doctor.stderr
     );
     assert!(
-        doctor.stderr.contains("Calve SDK 0.1.0..=0.1.0"),
+        // The SDK's own supported range (protocol 0.1 and 0.2 with the v0.2 SDK).
+        doctor.stderr.contains("Calve SDK 0.1.0..=0.2.0"),
         "{}",
         doctor.stderr
     );
@@ -262,7 +263,9 @@ fn legacy_keys_move_out_on_first_open() {
 fn scenario_p_simulated_runtime_ranges() {
     for (range, compatible) in [
         ("0.0", false),
-        ("0.2", false),
+        // The v0.2 SDK speaks protocol 0.1 and 0.2; the first higher version is 0.3.
+        ("0.2", true),
+        ("0.3", false),
         ("9", false),
         ("garbage", false),
         ("0.3-0.0", false),

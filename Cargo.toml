@@ -19,8 +19,8 @@ calve-console = { path = "crates/calve-console" }
 calve-ipc = { path = "crates/calve-ipc" }
 calve-testkit = { path = "crates/calve-testkit" }
 calve-win-sec = { path = "crates/calve-win-sec" }
-openaevc = { git = "https://github.com/calvehq/openaevc.git", tag = "v0.1.2", version = "=0.1.2", default-features = false }
-openaevc-sdk = { git = "https://github.com/calvehq/openaevc.git", tag = "v0.1.2", version = "=0.1.2", default-features = false }
+openaevc = { git = "https://github.com/calvehq/openaevc.git", rev = "862e2c80edb33ec02779499e364a6a73faed6f4f", version = "=0.1.2", default-features = false }
+openaevc-sdk = { git = "https://github.com/calvehq/openaevc.git", rev = "862e2c80edb33ec02779499e364a6a73faed6f4f", version = "=0.1.2", default-features = false }
 calve-integration-contract = { path = "crates/calve-integration-contract" }
 base64 = "0.22"
 aho-corasick = "1.1"

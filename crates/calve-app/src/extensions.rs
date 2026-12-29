@@ -529,7 +529,8 @@ impl Project {
             .map_err(|_| invalid("invalid digest"))?;
         let manifest_digest = self
             .client
-            .register_extension(&r.entrypoint, digest, grants.to_vec())
+            // The user acknowledged running it unconfined (T2) above.
+            .register_extension(&r.entrypoint, digest, grants.to_vec(), true)
             .await?;
         // A1b: what OpenAEVC registered (it re-runs the handshake) must be exactly the installed
         // manifest; a binary that answers differently now is unregistered, never activated.

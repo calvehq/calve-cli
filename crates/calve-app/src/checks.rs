@@ -475,6 +475,7 @@ impl Project {
                 let receipt = self
                     .client
                     .command(Command::RunVerification {
+                        rerun_of: None,
                         pack: pack.id,
                         generation,
                         verifier: verifier.clone(),

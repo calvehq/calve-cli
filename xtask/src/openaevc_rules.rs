@@ -5,6 +5,31 @@
 use toml::Value;
 
 pub const GIT: &str = "https://github.com/calvehq/openaevc.git";
+/// A tag with this prefix marks a temporary OpenAEVC qualification pin: the exact candidate
+/// commit is pinned with `rev` (an unreleased candidate has no tag). Never on a release.
+pub const QUALIFICATION_PREFIX: &str = "qualification-";
+
+/// The lockfile source query for the pin: `tag=<tag>`, or `rev=<rev>` for a qualification pin.
+pub fn source_query(tag: &str, rev: &str) -> String {
+    if tag.starts_with(QUALIFICATION_PREFIX) {
+        format!("rev={rev}")
+    } else {
+        format!("tag={tag}")
+    }
+}
+
+/// The exact package version of the pin: a release tag names it (`v0.1.2` is `0.1.2`) and
+/// `version` must agree; a qualification pin takes `version` as stated.
+pub fn pin_version<'a>(tag: &str, version: &'a str) -> Result<&'a str, String> {
+    if tag.starts_with(QUALIFICATION_PREFIX) {
+        return Ok(version);
+    }
+    let named = tag.strip_prefix('v').ok_or("expected a v-prefixed tag")?;
+    if named != version {
+        return Err(format!("crate version {version} does not match tag {tag}"));
+    }
+    Ok(version)
+}
 /// The only OpenAEVC packages Calve may depend on (`openaevc-sdk` is git-only).
 pub const PACKAGES: &[&str] = &["openaevc", "openaevc-sdk"];
 /// Only this crate may enable OpenAEVC features or depend on the SDK (dev-dependencies excepted).
@@ -18,11 +43,15 @@ pub const RESTRICTED_MODULES: &[&str] = &[
 
 /// `[workspace.dependencies]`: exactly `openaevc` and `openaevc-sdk`, both from the public
 /// git source at `tag`, exact package version, default features off; no branch/rev/path/registry.
-pub fn check_workspace_deps(deps: &toml::map::Map<String, Value>, tag: &str) -> Result<(), String> {
-    let version = format!(
-        "={}",
-        tag.strip_prefix('v').ok_or("expected a v-prefixed tag")?
-    );
+/// A qualification pin (see [`QUALIFICATION_PREFIX`]) names the exact `rev` instead of a tag.
+pub fn check_workspace_deps(
+    deps: &toml::map::Map<String, Value>,
+    tag: &str,
+    rev: &str,
+    crate_version: &str,
+) -> Result<(), String> {
+    let version = format!("={}", pin_version(tag, crate_version)?);
+    let qualification = tag.starts_with(QUALIFICATION_PREFIX);
     for (name, value) in deps.iter().filter(|(n, _)| n.starts_with("openaevc")) {
         if !PACKAGES.contains(&name.as_str()) {
             return Err(format!("{name}: only {PACKAGES:?} may be declared"));
@@ -36,13 +65,18 @@ pub fn check_workspace_deps(deps: &toml::map::Map<String, Value>, tag: &str) -> 
                 "{name}: git must be {GIT} (crates.io, ssh and forks are rejected)"
             ));
         }
-        if get("tag") != Some(tag) {
-            return Err(format!("{name}: tag must be {tag}"));
+        let (key, value, forbidden) = if qualification {
+            ("rev", rev, ["branch", "tag", "path", "registry"])
+        } else {
+            ("tag", tag, ["branch", "rev", "path", "registry"])
+        };
+        if get(key) != Some(value) {
+            return Err(format!("{name}: {key} must be {value}"));
         }
-        for forbidden in ["branch", "rev", "path", "registry"] {
+        for forbidden in forbidden {
             if t.contains_key(forbidden) {
                 return Err(format!(
-                    "{name}: `{forbidden}` is not allowed; pin the release tag"
+                    "{name}: `{forbidden}` is not allowed; pin the release tag (or, for a qualification pin, the exact rev)"
                 ));
             }
         }
@@ -63,9 +97,9 @@ pub fn check_workspace_deps(deps: &toml::map::Map<String, Value>, tag: &str) -> 
 
 /// Cargo.lock: exactly one package per OpenAEVC name, each resolved from `GIT?tag=<tag>#<rev>`,
 /// and no other `openaevc*` package (e.g. leftovers of the pre-v0.1.0 crate split).
-pub fn check_lock(lock: &Value, tag: &str, rev: &str) -> Result<(), String> {
-    let want = format!("git+{GIT}?tag={tag}#{rev}");
-    let version = tag.strip_prefix('v').ok_or("expected a v-prefixed tag")?;
+pub fn check_lock(lock: &Value, tag: &str, rev: &str, crate_version: &str) -> Result<(), String> {
+    let want = format!("git+{GIT}?{}#{rev}", source_query(tag, rev));
+    let version = pin_version(tag, crate_version)?;
     let packages = lock
         .get("package")
         .and_then(Value::as_array)
@@ -171,6 +205,50 @@ mod tests {
     const TAG: &str = "v0.1.0";
     const REV: &str = "5720d3ec15bee6c49630b2cec5a21afd357dedf8";
 
+    /// A qualification pin: the exact candidate commit by `rev`, never a tag, branch or path.
+    #[test]
+    fn qualification_pin_positive_and_negatives() {
+        const Q: &str = "qualification-v0.2.0";
+        let deps = |pin: &str, version: &str| -> toml::map::Map<String, Value> {
+            toml::from_str(&format!(
+                "openaevc = {{ git = \"{GIT}\", {pin}, version = \"={version}\", default-features = false }}\nopenaevc-sdk = {{ git = \"{GIT}\", {pin}, version = \"={version}\", default-features = false }}"
+            ))
+            .unwrap()
+        };
+        let rev = format!("rev = \"{REV}\"");
+        check_workspace_deps(&deps(&rev, "0.1.2"), Q, REV, "0.1.2").unwrap();
+        for (pin, version, why) in [
+            (
+                "rev = \"0000000000000000000000000000000000000000\"",
+                "0.1.2",
+                "another commit",
+            ),
+            ("tag = \"v0.1.0\"", "0.1.2", "a tag"),
+            ("branch = \"feat/v0.2.0\"", "0.1.2", "a branch"),
+            (rev.as_str(), "0.1.0", "another version"),
+        ] {
+            assert!(
+                check_workspace_deps(&deps(pin, version), Q, REV, "0.1.2").is_err(),
+                "{why}"
+            );
+        }
+        assert!(
+            check_workspace_deps(
+                &deps(&format!("{rev}, tag = \"v0.1.0\""), "0.1.2"),
+                Q,
+                REV,
+                "0.1.2"
+            )
+            .is_err(),
+            "rev and tag together"
+        );
+        // A release pin never accepts `rev`, and its crate version must match the tag.
+        assert!(check_workspace_deps(&deps(&rev, "0.1.0"), TAG, REV, "0.1.0").is_err());
+        assert!(pin_version(TAG, "0.1.2").is_err());
+        assert_eq!(source_query(Q, REV), format!("rev={REV}"));
+        assert_eq!(source_query(TAG, REV), "tag=v0.1.0");
+    }
+
     fn ws(extra: &str) -> toml::map::Map<String, Value> {
         let src = format!(
             r#"openaevc = {{ git = "{GIT}", tag = "v0.1.0", version = "=0.1.0", default-features = false }}
@@ -182,14 +260,14 @@ openaevc-sdk = {{ git = "{GIT}", tag = "v0.1.0", version = "=0.1.0", default-fea
 
     #[test]
     fn workspace_pin_positive_and_negatives() {
-        check_workspace_deps(&ws(""), TAG).unwrap();
+        check_workspace_deps(&ws(""), TAG, REV, "0.1.0").unwrap();
         let mut crates_io = ws("");
         crates_io.insert(
             "openaevc".into(),
             toml::from_str::<Value>("v = { version = \"0.1.0\" }").unwrap()["v"].clone(),
         );
         assert!(
-            check_workspace_deps(&crates_io, TAG)
+            check_workspace_deps(&crates_io, TAG, REV, "0.1.0")
                 .unwrap_err()
                 .contains("git must be"),
             "crates.io openaevc"
@@ -199,7 +277,7 @@ openaevc-sdk = {{ git = "{GIT}", tag = "v0.1.0", version = "=0.1.0", default-fea
         ))
         .unwrap();
         assert!(
-            check_workspace_deps(&branch, TAG)
+            check_workspace_deps(&branch, TAG, REV, "0.1.0")
                 .unwrap_err()
                 .contains("branch"),
             "branch = main"
@@ -208,27 +286,33 @@ openaevc-sdk = {{ git = "{GIT}", tag = "v0.1.0", version = "=0.1.0", default-fea
             "openaevc = { git = \"ssh://git@github.com/calvehq/openaevc.git\", tag = \"v0.1.0\", version = \"=0.1.0\", default-features = false }",
         )
         .unwrap();
-        assert!(check_workspace_deps(&ssh, TAG).is_err(), "ssh source");
+        assert!(
+            check_workspace_deps(&ssh, TAG, REV, "0.1.0").is_err(),
+            "ssh source"
+        );
         let mut wrong_tag = ws("");
         wrong_tag["openaevc"]
             .as_table_mut()
             .unwrap()
             .insert("tag".into(), "v0.2.0".into());
-        assert!(check_workspace_deps(&wrong_tag, TAG).is_err(), "other tag");
+        assert!(
+            check_workspace_deps(&wrong_tag, TAG, REV, "0.1.0").is_err(),
+            "other tag"
+        );
         let mut defaults = ws("");
         defaults["openaevc"]
             .as_table_mut()
             .unwrap()
             .remove("default-features");
         assert!(
-            check_workspace_deps(&defaults, TAG).is_err(),
+            check_workspace_deps(&defaults, TAG, REV, "0.1.0").is_err(),
             "default features on"
         );
         let old = ws(&format!(
             "openaevc-protocol = {{ git = \"{GIT}\", tag = \"v0.1.0\" }}"
         ));
         assert!(
-            check_workspace_deps(&old, TAG)
+            check_workspace_deps(&old, TAG, REV, "0.1.0")
                 .unwrap_err()
                 .contains("only"),
             "pre-split crate"
@@ -250,13 +334,14 @@ openaevc-sdk = {{ git = "{GIT}", tag = "v0.1.0", version = "=0.1.0", default-fea
             &lock(&[("openaevc", &good), ("openaevc-sdk", &good)]),
             TAG,
             REV,
+            "0.1.0",
         )
         .unwrap();
         let mut wrong_version = lock(&[("openaevc", &good), ("openaevc-sdk", &good)]);
         wrong_version["package"].as_array_mut().unwrap()[1]["version"] =
             Value::String("0.1.1".into());
         assert!(
-            check_lock(&wrong_version, TAG, REV)
+            check_lock(&wrong_version, TAG, REV, "0.1.0")
                 .unwrap_err()
                 .contains("locked version"),
             "mixed package versions"
@@ -266,7 +351,8 @@ openaevc-sdk = {{ git = "{GIT}", tag = "v0.1.0", version = "=0.1.0", default-fea
             check_lock(
                 &lock(&[("openaevc", &other_rev), ("openaevc-sdk", &good)]),
                 TAG,
-                REV
+                REV,
+                "0.1.0"
             )
             .is_err(),
             "other commit"
@@ -276,7 +362,8 @@ openaevc-sdk = {{ git = "{GIT}", tag = "v0.1.0", version = "=0.1.0", default-fea
             check_lock(
                 &lock(&[("openaevc", reg), ("openaevc-sdk", &good)]),
                 TAG,
-                REV
+                REV,
+                "0.1.0"
             )
             .is_err(),
             "crates.io in lock"
@@ -289,13 +376,14 @@ openaevc-sdk = {{ git = "{GIT}", tag = "v0.1.0", version = "=0.1.0", default-fea
                     ("openaevc-sdk", &good)
                 ]),
                 TAG,
-                REV
+                REV,
+                "0.1.0"
             )
             .is_err(),
             "two openaevc packages"
         );
         assert!(
-            check_lock(&lock(&[("openaevc", &good)]), TAG, REV).is_err(),
+            check_lock(&lock(&[("openaevc", &good)]), TAG, REV, "0.1.0").is_err(),
             "sdk missing"
         );
         assert!(
@@ -306,7 +394,8 @@ openaevc-sdk = {{ git = "{GIT}", tag = "v0.1.0", version = "=0.1.0", default-fea
                     ("openaevc-protocol", &good)
                 ]),
                 TAG,
-                REV
+                REV,
+                "0.1.0"
             )
             .is_err(),
             "leftover split crate"

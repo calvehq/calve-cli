@@ -967,6 +967,12 @@ impl Installer {
             &openaevc::extension::host::Entrypoint {
                 program: native_path.clone(),
                 args: vec![],
+                // Only the TUF-verified bytes may run.
+                pinned: Some(
+                    format!("sha256:{}", digests["native"])
+                        .parse()
+                        .map_err(|_| err("PACKAGE_INVALID", "invalid native digest"))?,
+                ),
             },
             &openaevc::extension::host::HostLimits {
                 deadline: std::time::Duration::from_secs(60),

@@ -1816,7 +1816,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "openaevc"
 version = "0.1.2"
-source = "git+https://github.com/calvehq/openaevc.git?tag=v0.1.2#a71d35d3ae39786ae99f57d7c51fcb0fade27acc"
+source = "git+https://github.com/calvehq/openaevc.git?rev=862e2c80edb33ec02779499e364a6a73faed6f4f#862e2c80edb33ec02779499e364a6a73faed6f4f"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -1843,11 +1843,12 @@ dependencies = [
 [[package]]
 name = "openaevc-sdk"
 version = "0.1.2"
-source = "git+https://github.com/calvehq/openaevc.git?tag=v0.1.2#a71d35d3ae39786ae99f57d7c51fcb0fade27acc"
+source = "git+https://github.com/calvehq/openaevc.git?rev=862e2c80edb33ec02779499e364a6a73faed6f4f#862e2c80edb33ec02779499e364a6a73faed6f4f"
 dependencies = [
  "openaevc",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tokio",
 ]
 
