@@ -26,3 +26,6 @@ Residual tests: `fixture_t2_escape` writes outside its directory and the write *
 
 ## M2 closeout (2026-10-15): what a check-plan approval covers
 The approval digest covers the whole plan (every field), the package that produced it (id, version, target, every file digest) and the executable the program resolves to on this machine (canonical path and sha256). Replacing the executable, or a `PATH` change that resolves the name elsewhere, needs a new approval; the identity is re-resolved and re-hashed immediately before each spawn (`CHECK_PLAN_CHANGED` otherwise). Residual: a replacement between that hash and the exec is not detected (no exec-by-handle); approved plans still run with the user's permissions, unconfined, until M5 (T3 confinement). Test: `domains::check_plan_approval_is_bound_to_the_resolved_executable`.
+
+## Correction (0.1.1 documentation review)
+There is no `clv extension show`, and Calve does not report logical purity, observed determinism and enforced isolation as separate properties. Enabling an extension reports its tier (`trust_tier`, for example `T2 native (not confined)`), and [trust tiers](../security/trust-tiers.md) explains what each tier confines; `clv extension info` shows the enabled extension and its manifest.

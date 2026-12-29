@@ -17,13 +17,15 @@ pub const RESTRICTED_MODULES: &[&str] = &[
 ];
 
 /// `[workspace.dependencies]`: exactly `openaevc` and `openaevc-sdk`, both from the public
-/// git source at `tag`, `version = "=0.1.0"`, default features off; no branch/rev/path/registry.
+/// git source at `tag`, exact package version, default features off; no branch/rev/path/registry.
 pub fn check_workspace_deps(deps: &toml::map::Map<String, Value>, tag: &str) -> Result<(), String> {
+    let version = format!(
+        "={}",
+        tag.strip_prefix('v').ok_or("expected a v-prefixed tag")?
+    );
     for (name, value) in deps.iter().filter(|(n, _)| n.starts_with("openaevc")) {
         if !PACKAGES.contains(&name.as_str()) {
-            return Err(format!(
-                "{name}: only {PACKAGES:?} may be declared (single-crate OpenAEVC v0.1.0)"
-            ));
+            return Err(format!("{name}: only {PACKAGES:?} may be declared"));
         }
         let t = value
             .as_table()
@@ -44,8 +46,8 @@ pub fn check_workspace_deps(deps: &toml::map::Map<String, Value>, tag: &str) -> 
                 ));
             }
         }
-        if get("version") != Some("=0.1.0") {
-            return Err(format!("{name}: version must be \"=0.1.0\""));
+        if get("version") != Some(version.as_str()) {
+            return Err(format!("{name}: version must be {version:?}"));
         }
         if t.get("default-features").and_then(Value::as_bool) != Some(false) {
             return Err(format!("{name}: default-features must be false"));
@@ -63,6 +65,7 @@ pub fn check_workspace_deps(deps: &toml::map::Map<String, Value>, tag: &str) -> 
 /// and no other `openaevc*` package (e.g. leftovers of the pre-v0.1.0 crate split).
 pub fn check_lock(lock: &Value, tag: &str, rev: &str) -> Result<(), String> {
     let want = format!("git+{GIT}?tag={tag}#{rev}");
+    let version = tag.strip_prefix('v').ok_or("expected a v-prefixed tag")?;
     let packages = lock
         .get("package")
         .and_then(Value::as_array)
@@ -81,6 +84,9 @@ pub fn check_lock(lock: &Value, tag: &str, rev: &str) -> Result<(), String> {
         let source = p.get("source").and_then(Value::as_str).unwrap_or("<none>");
         if source != want {
             return Err(format!("{name} resolves to {source}, expected {want}"));
+        }
+        if p.get("version").and_then(Value::as_str) != Some(version) {
+            return Err(format!("{name}: locked version must be {version}"));
         }
         seen.push(name);
     }
@@ -103,7 +109,7 @@ pub fn check_member(name: &str, manifest: &Value) -> Result<(), String> {
         for (dep, value) in deps.iter().filter(|(d, _)| d.starts_with("openaevc")) {
             if !PACKAGES.contains(&dep.as_str()) {
                 return Err(format!(
-                    "{name}: {dep} does not exist in OpenAEVC v0.1.0; use `openaevc`"
+                    "{name}: unsupported OpenAEVC dependency {dep}; use `openaevc`"
                 ));
             }
             let t = value.as_table();
@@ -246,6 +252,15 @@ openaevc-sdk = {{ git = "{GIT}", tag = "v0.1.0", version = "=0.1.0", default-fea
             REV,
         )
         .unwrap();
+        let mut wrong_version = lock(&[("openaevc", &good), ("openaevc-sdk", &good)]);
+        wrong_version["package"].as_array_mut().unwrap()[1]["version"] =
+            Value::String("0.1.1".into());
+        assert!(
+            check_lock(&wrong_version, TAG, REV)
+                .unwrap_err()
+                .contains("locked version"),
+            "mixed package versions"
+        );
         let other_rev = format!("git+{GIT}?tag={TAG}#288b804fc2b7d178de9dd2de20d13e615aed02c8");
         assert!(
             check_lock(

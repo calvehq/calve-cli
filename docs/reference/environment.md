@@ -25,4 +25,4 @@
 
 These exist for the build and tests. They are not a supported interface. `CALVE_HOST_TARGET` is set at build time. `CALVE_JSON_RECORD` records JSON output for schema checks. `CALVE_SANDBOX_PROGRAM` is used by internal process launch.
 
-Test hooks act only in debug builds, and release builds ignore them: `CALVE_FAULT`, `CALVE_FS_PRIMITIVES`, `CALVE_REPLAY_WINDOW_MS`, `CALVE_JOB_PARENT`, `CALVE_KEEP_SPAWN_RECORDS`, `CALVE_TEST_*`, and the runtime protocol override `CALVE_TEST_RUNTIME_PROTOCOL`.
+Test hooks act only in debug builds, and release builds ignore them: `CALVE_FAULT`, `CALVE_FS_PRIMITIVES`, `CALVE_REPLAY_WINDOW_MS`, `CALVE_JOB_PARENT`, `CALVE_KEEP_SPAWN_RECORDS`, `CALVE_HELPER_DELAY_MS`, `CALVE_SUPERVISE_NO_ACK`, `CALVE_TEST_*`, and the runtime protocol override `CALVE_TEST_RUNTIME_PROTOCOL`.

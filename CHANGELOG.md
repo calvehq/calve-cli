@@ -2,7 +2,28 @@
 
 All notable changes to Calve are documented here.
 
-## Unreleased
+## 0.1.1 (2026-12-29)
+
+### Security
+
+- Pin the OpenAEVC v0.1.2 runtime and SDK. Qualification and promotion enforce the runtime's fact ownership and size rules for stored and new results. The protocol, extension contract and data root schema retain their existing versions.
+- Align the bundled SQLite and Ed25519 dependencies with the pinned runtime to address [RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html) and [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html). Remove the RUSTSEC-2026-0459 exception from `deny.toml`.
+- Move `serde_json` to 1.0.157, the runtime's minimum, which also addresses [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html), [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) and [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html).
+- Move the extension sandbox's WebAssembly runtime `wasmi` from 2.0.0, which is yanked, to 2.0.3. [GHSA-qrr7-2g7f-r9rg](https://github.com/wasmi-labs/wasmi/security/advisories/GHSA-qrr7-2g7f-r9rg) affects only builds with `simd` and without `memory64`; Calve builds with `memory64` and without `simd`, so it was not affected.
+
+### Fixed
+
+- Check a staged product backup against the destination Project's identity and journal before replacing the live database.
+- Resolve a relative Project path or file in `clv project` commands against the directory `clv` runs in, also when `calved` runs the command. Before, `calved` resolved it against the directory of the command that started it. `clv project authority-export . <file>` could then write another Project's authority into that Project's directory, and `rename`, `unregister` or `relocate` could change another registered Project.
+- `clv project authority-import` checks the authority file before writing anything. Every key must be a valid key, the root key must be the Project creator's registered key, the runtime key must have signed the Project's receipts (when it has any), and each identity must hold its principal's registered key. Otherwise nothing is written, so the genuine file can be imported straight away. An invalid authority imported by Calve 0.1.0 is left in place and still fails closed; the relocation guide describes how to recover from it.
+- `clv daemon stop` and `clv daemon restart` stop a daemon of another Calve version, as the `DAEMON_INCOMPATIBLE` message advises, and `clv daemon status` reports it as running. Before, `stop` reported `running: false` while that daemon kept running, and `restart` failed. Requests to such a daemon are still refused.
+- `clv daemon stop` and `clv daemon restart` return only after the daemon process has exited. Before, `stop` could return while the exiting daemon still held a Project open, and a command run right after it failed with `STALE_VIEW` ("data root is in use by another runtime process").
+- `clv workspace add-project` accepts the registered Project's path, as its other Project arguments do. Before, a path failed with `INTERNAL` ("FOREIGN KEY constraint failed").
+- `clv recover inspect` reports continuity as not checked when this machine's Project authority cannot be read, and reports the rest, instead of failing. Opening a Project names the authority file it cannot read.
+- Correct the `clv recover inspect --json` schema (`docs/reference/json/v1/recover.inspect.json`). It was inferred from healthy Projects and did not describe every response Calve 0.1.0 already emits: a new Project (`projection_lag: null`, a writer lock with no previous owner), an unreadable `project.toml` (`identity: null`), a missing or unreadable product database, a runtime store in use or unavailable, and non-`ok` continuity without `report`. The schema now requires each field in the states that carry it. The JSON API stays v1; consumers must handle these nullable and state-dependent fields. `json-schemas` enforces the `const`, `if`/`then`/`else` and `allOf` keywords this uses.
+- Include the runtime's evidence refusal in failed promotion diagnostics. The console describes promotion preflight as recorded checks.
+
+## 0.1.0 (2026-11-18)
 
 ### Added
 
@@ -50,7 +71,8 @@ All notable changes to Calve are documented here.
   `clv pack verify`, …); the daemon stays `calved`. Commands, flags, JSON output and exit codes
   are unchanged, and so are `.calve/`, the data and configuration directories, `CALVE_*`
   variables, extension IDs and release archive names (`calve-<version>-<target>`). No `calve`
-  executable ships: no version was released under that name.
+  executable ships: no version was released under that name. In PowerShell, `clv` is a built-in
+  alias for `Clear-Variable`: type `clv.exe` or remove the alias in your profile (install guide).
 - **Regular CI runs only for pull requests and pushes to `master`**, no longer for every branch
   push or on a weekly schedule. Tag-triggered releases are unchanged.
 - **`pack reopen` refuses a pack with effects** (`REOPEN_UNSAFE`), leaving it unchanged: OpenAEVC
@@ -58,6 +80,20 @@ All notable changes to Calve are documented here.
 
 ### Fixed
 
+- **The daemon starts under a deep data root.** A socket path is limited to 104 bytes on macOS
+  (108 on Linux), so `calved` exited when `daemon.sock` in the data directory was longer (a home
+  path over about 56 bytes on macOS). The socket then lives in the owner-only per-user directory
+  `/tmp/calve-<uid>/<digest>/daemon/`, beside the supervisor sockets and hidden from confined
+  workers like them.
+- **`daemon start` works as the first command.** It created the data root with default
+  permissions, and calved refused to serve from it where the socket lives there (macOS); it now
+  creates it owner-only first.
+- **Windows: the data root is owner-only even when something created it first.** A private
+  directory that already existed kept the permissions it inherited, so when the logger created the
+  data root (through `logs`), `workspace.sqlite3` and `logs\calve.jsonl` were readable by other
+  users wherever the parent folder allowed it (the default `%LOCALAPPDATA%` does not). Existing
+  directories now get the owner-only DACL too, propagated to what they hold, as `chmod 0700` does
+  on Unix; a directory you cannot take ownership of is refused.
 - A pack refresh no longer holds a transaction across awaits, which made concurrent writes fail.
 - **`execution cancel` works on a running execution.** It needed the Project writer lock, which the
   run holds until it ends, so it always failed with `PROJECT_LOCKED`.
@@ -158,6 +194,11 @@ All notable changes to Calve are documented here.
 
 ### Security
 
+- **Known issue: RUSTSEC-2026-0459.** The bundled SQLite (through OpenAEVC v0.1.0's
+  `rusqlite 0.37`) can disclose uninitialized memory when opening a crafted database or WAL file.
+  Calve reaches it only through files someone else wrote: `project adopt-copy` of a copied
+  Project and restoring a backup. Adopt or restore only copies you trust. Calve v0.2.0 is planned
+  to fix it ([OpenAEVC compatibility](docs/compatibility/openaevc.md)).
 - **Check plans need approval.** A checks package's own plan (from its CIC module) runs with your
   permissions, so `pack check` refuses with `CHECK_PLAN_UNAPPROVED` and prints each plan with its
   digest until you approve it with `--approve-plan <digest>`; the approval covers that exact plan

@@ -2,7 +2,7 @@
 
 Calve creates a machine-local `default` Workspace on first CLI use. The registry database is stored under the platform data directory (`$XDG_DATA_HOME/calve/workspace.sqlite3` on Linux, or `$HOME/.local/share/calve/workspace.sqlite3` when XDG_DATA_HOME is unset). A Workspace stores an ordered set of Project IDs and one optional default Project. It never copies Project or OpenAEVC state.
 
-`clv init <path>` creates a Project and registers it in the selected Workspace. Use `clv workspace create <name>` and `clv workspace select <name>` to change the current organization. `clv workspace add-project <workspace> <project-id>` adds an existing registration to another Workspace. `clv workspace remove-project` and `delete` change only registry membership; Project data remains on disk.
+`clv init <path>` creates a Project and registers it in the selected Workspace. Use `clv workspace create <name>` and `clv workspace select <name>` to change the current organization. `clv workspace add-project <workspace> <project>` adds an existing registration, named by its id or its registered path, to another Workspace. `clv workspace remove-project` and `delete` change only registry membership; Project data remains on disk.
 
 Calve discovers a Project by walking parent directories from the current path. When no Project is found, the selected Workspace's default Project is used. `--project <path-or-registered-id>` selects one explicitly, and `--workspace <name-or-id>` selects Workspace context for that command.
 

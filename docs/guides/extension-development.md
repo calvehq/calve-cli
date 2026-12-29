@@ -16,5 +16,5 @@ Add [`calve-integration.json`](../reference/metadata-schema.md) and a CIC module
 Before you publish, know what you are asking users for:
 
 - A native artifact is T2: it runs **unconfined**, with the user's permissions. Users must pass `--acknowledge-native`.
-- Host capabilities are denied until granted. `network.connect` is not supported by OpenAEVC v0.1.0.
+- Host capabilities are denied until granted. `network.connect` and `secret.read` are not supported by OpenAEVC v0.1.2, which never grants them.
 - An update that requests a new capability stops at `permission_widening` until the user grants it.

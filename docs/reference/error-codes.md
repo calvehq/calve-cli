@@ -49,4 +49,4 @@ Reserved, not emitted yet: `RESOURCE_DIVERGED`, `UNSAFE_MATERIALIZATION` (materi
 
 `CONFIG_UNAPPROVED`: a Project configuration names providers, harnesses or check commands the host has not approved. Review the file, then run `clv config approve`.
 
-`REOPEN_UNSAFE`: the pack has effects, so OpenAEVC v0.1.0 could never promote it after a reopen. Nothing changed. Continue with `clv supersede start`.
+`REOPEN_UNSAFE`: the pack has effects, so OpenAEVC v0.1.2 could never promote it after a reopen. Nothing changed. Continue with `clv supersede start`.

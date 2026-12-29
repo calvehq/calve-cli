@@ -22,6 +22,6 @@ A read model answers one screen or command, such as `status`, `view overview` or
 
 The first read after a large import builds the projections once: `status` took 5.4 s and receipts 8.4 s at this size. Later updates cost only the change.
 
-**Known limit.** OpenAEVC v0.1.0 cannot resolve a receipt by request id, so the receipt projection lists digests when a requested receipt is missing. See [OpenAEVC compatibility](../compatibility/openaevc.md).
+**Known limit.** OpenAEVC v0.1.2 cannot resolve a receipt by request id, so the receipt projection lists digests when a requested receipt is missing. See [OpenAEVC compatibility](../compatibility/openaevc.md).
 
 Stable shapes: [JSON API](../reference/json-api.md).

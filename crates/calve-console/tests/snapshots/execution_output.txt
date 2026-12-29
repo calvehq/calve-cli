@@ -1,4 +1,4 @@
- Calve  project: openaevc  workspace: main  Execution exe_agqykfiyxv5qrdbj22sfes5ou4   ● healthy                                    v0.1.0  ^P Commands  ? Help
+ Calve  project: openaevc  workspace: main  Execution exe_agqykfiyxv5qrdbj22sfes5ou4   ● healthy                                    v0.1.1  ^P Commands  ? Help
 ┌ Navigation ────────┐┌ Execution exe_agqykfiyxv5qrdbj22sfes5ou4 ─────────────────────────────────────────────────┐┌ Inspector ────────────────────────────────┐
 │ PROJECT            ││ Summary  Output  Observations  Effects  Events  Raw                                       ││Execution exe_agqykfiyxv5qrdbj22sfes5ou4   │
 │  Overview        5 ││                                                                                           ││                                           │

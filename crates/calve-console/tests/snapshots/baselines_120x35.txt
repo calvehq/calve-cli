@@ -1,4 +1,4 @@
- Calve  project: openaevc  workspace: main  Baselines   ● healthy                           v0.1.0  ^P Commands  ? Help
+ Calve  project: openaevc  workspace: main  Baselines   ● healthy                           v0.1.1  ^P Commands  ? Help
 ┌ Navigation ────────┐┌ Baselines ───────────────────────────────────────────────────────┐┌ Inspector ─────────────────┐
 │ PROJECT            ││ID               Label                 Packs  State               ││Baseline                    │
 │  Overview        5 ││bsl_…xbszifs2i   staging               1      ✓ VALID     active  ││bsl_…rnhbjixbszifs2i        │

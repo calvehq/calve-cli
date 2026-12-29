@@ -1344,6 +1344,13 @@ fn inspector_tabs_review_confirm_and_execution_link() {
         screen.contains("not QUALIFIED"),
         "backend preflight shown:\n{screen}"
     );
+    let preflight = format!("preflight:{}", args.join(" "));
+    calve_console::input::on_response(
+        &mut h.app,
+        &preflight,
+        Ok(json!({"blockers": [], "ready": true})),
+    );
+    assert!(h.render().contains("OpenAEVC checks again on promotion."));
     h.key(KeyCode::Esc);
     // A command that started an execution links to it.
     calve_console::input::on_response(

@@ -180,3 +180,61 @@ fn interrupted_extension_install_is_recoverable() {
         true
     );
 }
+
+/// M8-03: without a readable authority `recover inspect` still reports what it checked and marks
+/// continuity as not checked, and opening the Project names the authority file it cannot read.
+#[test]
+fn an_unreadable_authority_is_named_and_inspect_still_reports() {
+    let env = Env::new(env!("CARGO_BIN_EXE_clv"));
+    let root = env.path().join("p");
+    let p = root.to_str().unwrap();
+    let id = env.ok(&["--direct", "init", p])["project_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let keys = env
+        .path()
+        .join("d/calve/authority")
+        .join(&id)
+        .join("keys.toml");
+    let inspect = || env.ok(&["--direct", "--project", p, "recover", "inspect"]);
+    assert_eq!(inspect()["openaevc"]["continuity"]["state"], "ok");
+
+    let aside = env.path().join("keys.aside");
+    fs::rename(&keys, &aside).unwrap();
+    let report = inspect();
+    let continuity = &report["openaevc"]["continuity"];
+    assert_eq!(continuity["state"], "error", "{report}");
+    assert!(
+        continuity["error"]
+            .as_str()
+            .unwrap()
+            .contains("continuity not checked"),
+        "{report}"
+    );
+    assert_eq!(report["openaevc"]["state"], "ok", "{report}");
+    assert_eq!(report["product_db"]["state"], "ok", "{report}");
+    let missing = env.fails(&["--direct", "--project", p, "status"]);
+    assert!(missing.contains("PROJECT_IDENTITY_CONFLICT"), "{missing}");
+    fs::rename(&aside, &keys).unwrap();
+
+    // Unix permission bits; Windows runs the missing-authority half above.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&keys, fs::Permissions::from_mode(0o000)).unwrap();
+        // Permission bits do not stop a privileged user.
+        if fs::read(&keys).is_err() {
+            let denied = env.fails(&["--direct", "--project", p, "status"]);
+            assert!(denied.contains("\"IO_ERROR\""), "{denied}");
+            assert!(denied.contains(keys.to_str().unwrap()), "{denied}");
+            assert_eq!(
+                inspect()["openaevc"]["continuity"]["state"],
+                "error",
+                "inspect still reports"
+            );
+        }
+        fs::set_permissions(&keys, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert_eq!(inspect()["openaevc"]["continuity"]["state"], "ok");
+}

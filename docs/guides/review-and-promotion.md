@@ -32,7 +32,7 @@ A decision binds to this exact candidate. After a rejection, change the work and
 
 ## Change after sealing
 
-A pack with no effects can reopen. A pack with effects cannot on OpenAEVC v0.1.0: `pack reopen` is refused with `REOPEN_UNSAFE`, and nothing changes, because such a pack could never be promoted afterwards. Replace it explicitly:
+A pack with no effects can reopen. A pack with effects cannot on OpenAEVC v0.1.2: `pack reopen` is refused with `REOPEN_UNSAFE`, and nothing changes, because such a pack could never be promoted afterwards. Replace it explicitly:
 
 ```sh
 clv supersede start <pack> --keep <keep> --yes
