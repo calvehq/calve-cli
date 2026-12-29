@@ -1056,6 +1056,7 @@ impl Project {
                 self.client.heartbeat(&lease).await.ok();
                 self.client
                     .command(Command::AppendObservation {
+                        blob_ref: None,
                         execution,
                         lease: lease.id,
                         kind: "org.calve.harness.log".into(),

@@ -117,6 +117,9 @@ impl Extension for Toy {
             verifier_kinds: vec![VERIFIER.into(), CHECKS.into()],
             evaluator_kinds: vec![SIZE.into()],
             composition_validators: vec![],
+            fact_namespace: None,
+            verifier_traits: Default::default(),
+            operations: vec![],
             // Scenario G's probe; nothing else calls the host.
             host_capabilities: vec![HostCapability::ProcessExecute],
             // Installed under a name ending in `-unbound`, the fixture declares no reference
@@ -178,6 +181,7 @@ impl Extension for Toy {
                     }
                 }
                 enc(serde_json::to_value(VerifyOutput {
+                    remediation_subject_digest: None,
                     status,
                     findings: vec![],
                     facts: Default::default(),
@@ -337,6 +341,7 @@ impl Extension for Toy {
                     _ => {}
                 }
                 enc(serde_json::to_value(VerifyOutput {
+                    remediation_subject_digest: None,
                     status,
                     findings,
                     facts,

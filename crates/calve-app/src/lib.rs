@@ -2947,6 +2947,7 @@ impl Project {
         let receipt = self
             .client
             .command(Command::RegisterEvidence {
+                payload_ref: None,
                 pack: pack.id,
                 generation,
                 candidate,
@@ -3019,7 +3020,13 @@ impl Project {
             .transpose()?;
         Ok(self
             .client
-            .query(Query::ListExecutions { pack, state })
+            .query(Query::ListExecutions {
+                pack,
+                state,
+                work_unit: None,
+                after: None,
+                limit: None,
+            })
             .await?)
     }
 
@@ -3763,6 +3770,7 @@ impl Project {
         let receipt = self
             .client
             .command(Command::ReopenChangePack {
+                baseline_context: None,
                 pack: pack.id,
                 expected_generation: generation,
             })
@@ -3897,6 +3905,7 @@ impl Project {
             let receipt = self
                 .client
                 .command(Command::RegisterEvidence {
+                    payload_ref: None,
                     pack: pack.id,
                     generation,
                     candidate,
@@ -4104,7 +4113,11 @@ impl Project {
         let baseline = self.resolve_baseline_id(id_or_alias)?;
         Ok(self
             .client
-            .query(Query::GetBaselineClosure { baseline })
+            .query(Query::GetBaselineClosure {
+                baseline,
+                after: None,
+                limit: None,
+            })
             .await?)
     }
 

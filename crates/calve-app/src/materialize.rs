@@ -596,6 +596,7 @@ impl Project {
             }
             self.client
                 .command(Command::AppendObservation {
+                    blob_ref: None,
                     execution,
                     lease: lease.id,
                     kind: format!("{}.materialized", d.extension),

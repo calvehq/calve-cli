@@ -1036,6 +1036,7 @@ fn undeclared_verifier_and_evaluator_names_obtain_no_result() {
                 verifier: name.into(),
                 config: None,
                 evidence: vec![],
+                rerun_of: None,
             }))
             .map_err(|e| e.to_string())
     };

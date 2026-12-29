@@ -783,6 +783,7 @@ impl Project {
                             pfx,
                             &format!("replay.{n}.{i}"),
                             Command::SubmitEffectProposal {
+                                idempotency_key: None,
                                 execution: exe,
                                 lease: lease.id,
                                 effect: p.clone(),

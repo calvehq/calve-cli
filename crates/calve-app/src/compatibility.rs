@@ -11,8 +11,9 @@ use crate::Result;
 /// The OpenAEVC release this build is pinned to (ADR 0003). `xtask check-architecture`
 /// asserts that Cargo.lock resolves both `openaevc` and `openaevc-sdk` to exactly this tag and
 /// commit.
-pub const OPENAEVC_TAG: &str = "v0.1.2";
-pub const OPENAEVC_REVISION: &str = "a71d35d3ae39786ae99f57d7c51fcb0fade27acc";
+/// TEMPORARY qualification pin of the unreleased OpenAEVC v0.2.0 candidate: never merge.
+pub const OPENAEVC_TAG: &str = "qualification-v0.2.0";
+pub const OPENAEVC_REVISION: &str = "862e2c80edb33ec02779499e364a6a73faed6f4f";
 pub const OPENAEVC_CRATE_VERSION: &str = "0.1.2";
 
 #[derive(Debug, Clone, Serialize)]
