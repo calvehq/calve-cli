@@ -210,7 +210,8 @@ impl Machine {
     }
 
     /// Runs and requires a refusal with nothing on stdout; the JSON error.
-    fn refused(&self, exe: &Path, args: &[&str]) -> DynResult<Value> {
+    /// Runs a command that must be refused with error `code`, and returns the error.
+    fn refused(&self, exe: &Path, args: &[&str], code: &str) -> DynResult<Value> {
         let out = self.command(exe, args)?;
         if out.status.success() || !out.stdout.is_empty() {
             return Err(format!(
@@ -225,6 +226,9 @@ impl Machine {
             .find('{')
             .ok_or_else(|| format!("no JSON error: {text}"))?;
         let v: Value = serde_json::from_str(&text[start..])?;
+        if v["error"]["code"] != code {
+            return Err(format!("{args:?} was refused, but not with {code}: {text}").into());
+        }
         Ok(v["error"].clone())
     }
 }
@@ -385,14 +389,12 @@ fn upgrade(m: &Machine, old: &Path, new: &Path, exe: &str) -> DynResult<Value> {
         .chain(p(&["pack", "create", "mixed request"]))
         .collect();
     let mixed_args: Vec<&str> = mixed_args.iter().map(String::as_str).collect();
-    let mixed = m.refused(&clv, &mixed_args)?;
+    let mixed = m.refused(&clv, &mixed_args, "DAEMON_INCOMPATIBLE")?;
     let want = format!(
         "the daemon is Calve {}",
         previous_version["calve"].as_str().unwrap_or("")
     );
-    if mixed["code"] != "DAEMON_INCOMPATIBLE"
-        || !mixed["message"].as_str().is_some_and(|t| t.contains(&want))
-    {
+    if !mixed["message"].as_str().is_some_and(|t| t.contains(&want)) {
         return Err(format!("mixed request: {mixed}").into());
     }
     m.ok(&clv, &["daemon", "stop"])?;
@@ -462,10 +464,8 @@ fn upgrade(m: &Machine, old: &Path, new: &Path, exe: &str) -> DynResult<Value> {
     let old_client = m.refused(
         &old_clv,
         &old_args.iter().map(String::as_str).collect::<Vec<_>>(),
+        "DAEMON_INCOMPATIBLE",
     )?;
-    if old_client["code"] != "DAEMON_INCOMPATIBLE" {
-        return Err(format!("old client: {old_client}").into());
-    }
     if call(&clv, nd(&["intent", "list"]))? != intents {
         return Err("the old client's refused request changed the Intents".into());
     }
@@ -574,6 +574,7 @@ fn first_party(m: &Machine, clv: &Path, inputs: &Inputs) -> DynResult<Value> {
             "--catalog",
             "first-party",
         ],
+        "T2_ACKNOWLEDGMENT_REQUIRED",
     )?;
     let none = m.ok(clv, &["extension", "list", "--installed"])?;
     if none.as_array().is_some_and(|a| !a.is_empty()) {
@@ -657,7 +658,11 @@ fn first_party(m: &Machine, clv: &Path, inputs: &Inputs) -> DynResult<Value> {
     let generation = call(pg(&["pack", "show", &pack]))?["generation"].to_string();
     call(pg(&["pack", "seal", &pack, "--generation", &generation]))?;
     let early = pg(&["pack", "promote", &pack, "--generation", &generation]);
-    let early = m.refused(clv, &early.iter().map(String::as_str).collect::<Vec<_>>())?;
+    let early = m.refused(
+        clv,
+        &early.iter().map(String::as_str).collect::<Vec<_>>(),
+        "OPENAEVC_OPERATION_REJECTED",
+    )?;
     let verified = call(pg(&["pack", "verify", &pack, "--generation", &generation]))?;
     if verified["status"] != "PASS"
         || verified["verifier"] != "org.calve.software.snapshot.verify"
@@ -723,6 +728,7 @@ fn first_party(m: &Machine, clv: &Path, inputs: &Inputs) -> DynResult<Value> {
     let in_use = m.refused(
         clv,
         &["extension", "uninstall", "org.calve.software", "--yes"],
+        "EXTENSION_IN_USE",
     )?;
     call(pd(&["extension", "disable", "org.calve.general"]))?;
     m.ok(
